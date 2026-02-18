@@ -1,0 +1,5 @@
+install:
+	uv sync --all-groups
+
+up:
+	uv run flet run --web
