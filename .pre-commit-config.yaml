@@ -1,11 +1,19 @@
 repos:
   - repo: local
     hooks:
-      - id: ty
-        name: 🏛️ Check formatting (ruff)
-        entry: uvx ruff check .
+      - id: ruff-format
+        name: 🏛️ Fix formatting (ruff)
+        entry: uvx ruff format .
         language: python
         files: \.py$
+        pass_filenames: false
+
+      - id: ruff-check
+        name: 📚 Linting (ruff)
+        entry: uvx ruff check . --fix
+        language: python
+        files: \.py$
+        pass_filenames: false
 
   - repo: local
     hooks:
@@ -14,3 +22,4 @@ repos:
         entry: uvx ty check . --ignore unresolved-import
         language: python
         files: \.py$
+        pass_filenames: false
