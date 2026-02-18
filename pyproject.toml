@@ -17,6 +17,7 @@ dev = [
     "flet-desktop>=0.80.5",
     "flet-web>=0.80.5",
     "pre-commit>=4.5.1",
+    "ruff>=0.15.1",
     "ty>=0.0.17",
 ]
 
