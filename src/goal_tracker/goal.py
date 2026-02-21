@@ -13,6 +13,7 @@ class Goal:
     parent_goals: Goal | None = None
     child_goals: list[Goal] = field(default_factory=list)
     view = None
+    collapsed: bool = False
 
     def update_priority(self, new_priority: float) -> None:
         self.priority = new_priority
@@ -25,7 +26,16 @@ class Goal:
 
 
 class GoalView(ft.GestureDetector):
-    def __init__(self, goal, x, y, on_delete, on_add_subgoal, on_move):
+    def __init__(
+        self,
+        goal: Goal,
+        x: int,
+        y: int,
+        on_delete,
+        on_add_subgoal,
+        on_move,
+        color=ft.Colors.AMBER,
+    ):
         super().__init__()
         self.goal = goal
         self.on_delete = on_delete
@@ -88,11 +98,11 @@ class GoalView(ft.GestureDetector):
             ),
             width=220,
             height=60,
-            bgcolor=ft.Colors.AMBER,
+            bgcolor=color,
             padding=ft.Padding.only(left=5, right=10),
-            border=ft.Border.all(2, ft.Colors.OUTLINE),
+            border=ft.Border.all(2, ft.Colors.BLACK38),
             border_radius=30,
-            # animate_position=300,
+            expand=True,
         )
 
         self.content = ft.Row(
@@ -143,15 +153,13 @@ class GoalView(ft.GestureDetector):
 
 
 class Connection(cv.Canvas):
-    def __init__(self, start_view, end_view):
+    def __init__(self, start_view, end_view, color=ft.Colors.GREY_400):
         super().__init__(expand=True)
         self.start_view = start_view
         self.end_view = end_view
         self.path = cv.Path(
             [cv.Path.MoveTo(0, 0)],
-            paint=ft.Paint(
-                stroke_width=2, color=ft.Colors.GREY_400, style=ft.PaintingStyle.STROKE
-            ),
+            paint=ft.Paint(stroke_width=4, color=color, style=ft.PaintingStyle.STROKE),
         )
         self.shapes = [self.path]
 
@@ -170,7 +178,7 @@ class Connection(cv.Canvas):
                 x1,
                 y1 + v_offset,  # Control point 1: Pulls DOWN from start
                 x2,
-                y2 - v_offset,  # Control point 2: Pulls UP from end
+                y2 - v_offset,
                 x2,
                 y2,  # End point
             ),

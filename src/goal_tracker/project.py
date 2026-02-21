@@ -15,6 +15,14 @@ class ProjectView:
     Y_0 = 100
     STEP_X = 300
     STEP_Y = 100
+    BRANCH_COLORS = (
+        ft.Colors.BLUE_400,
+        ft.Colors.GREEN_400,
+        ft.Colors.PURPLE_400,
+        ft.Colors.ORANGE_400,
+        ft.Colors.PINK_400,
+        ft.Colors.CYAN_400,
+    )
 
     def __init__(self, name: str, page: ft.Page):
         self.page = page
@@ -51,7 +59,7 @@ class ProjectView:
         self.refresh_links()
         self.canvas.update()
 
-    def add_goal(self, goal, x, y):
+    def add_goal(self, goal, x, y, color=ft.Colors.AMBER):
         _view = GoalView(
             goal=goal,
             x=x,
@@ -59,11 +67,12 @@ class ProjectView:
             on_delete=self.delete_goal,
             on_add_subgoal=self.add_subgoal,
             on_move=self.refresh_links,
+            color=color,
         )
         goal.view = _view
 
         if goal.parent_goals and goal.parent_goals.view:
-            conn = Connection(goal.parent_goals.view, _view)
+            conn = Connection(goal.parent_goals.view, _view, color=color)
             self.connections.append(conn)
             self.canvas.controls.insert(0, conn)
 
@@ -78,8 +87,15 @@ class ProjectView:
         _goal = Goal(name=f"{goal.name}.{n}", parent_goals=goal)
         goal.child_goals.append(_goal)
 
+        if goal == self.project.main_goal:
+            # This is a Level 1 subgoal, pick a new color from the list
+            branch_color = self.BRANCH_COLORS[n % len(self.BRANCH_COLORS)]
+        else:
+            # This is Level 2+, inherit color from the parent's view
+            branch_color = goal.view.main_container.bgcolor
+
         # Add it to the canvas first so it has a view
-        self.add_goal(_goal, 0, 0)
+        self.add_goal(_goal, 0, 0, color=branch_color)
 
         # Recalculate everything starting from the root
         self.auto_layout(self.project.main_goal, self.X_0, self.Y_0)
