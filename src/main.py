@@ -9,4 +9,4 @@ def main(page: ft.Page):
     _ = ProjectView(page.title, page)
 
 
-ft.app(target=main)
+ft.run(main=main)

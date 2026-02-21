@@ -55,6 +55,11 @@ class ProjectView:
 
     def delete_goal(self, goal_view):
         self.canvas.controls.remove(goal_view)
+        self._recursive_delete(goal_view.goal)
+
+        if goal_view.goal.parent_goals:
+            goal_view.goal.parent_goals.child_goals.remove(goal_view.goal)
+
         self.auto_layout(self.project.main_goal, self.X_0, self.Y_0)
         self.refresh_links()
         self.canvas.update()
@@ -133,3 +138,28 @@ class ProjectView:
             goal.view.left = start_x + center_offset
 
         return max(total_subtree_width, self.STEP_X)
+
+    def _recursive_delete(self, goal_to_remove):
+        # Delete all sub-children first
+        for child in list(goal_to_remove.child_goals):
+            self._recursive_delete(child)
+
+        # Remove the GoalView from the canvas
+        if goal_to_remove.view in self.canvas.controls:
+            self.canvas.controls.remove(goal_to_remove.view)
+
+        # Remove all connections associated with this goal
+        self.connections = [
+            c
+            for c in self.connections
+            if c.start_view != goal_to_remove.view and c.end_view != goal_to_remove.view
+        ]
+
+        # Remove the connection lines from the canvas controls
+        for conn in list(self.canvas.controls):
+            if isinstance(conn, Connection):
+                if (
+                    conn.start_view == goal_to_remove.view
+                    or conn.end_view == goal_to_remove.view
+                ):
+                    self.canvas.controls.remove(conn)
