@@ -1,6 +1,9 @@
-from .goal import Goal, GoalView, Connection
+"""ProjectView is the view for the project."""
+
 import flet as ft
 from dataclasses import dataclass
+
+from .goal import Goal, GoalView, Connection
 
 
 @dataclass
@@ -11,6 +14,8 @@ class Project:
 
 
 class ProjectView:
+    """ProjectView is the view for the project."""
+
     X_0 = 100
     Y_0 = 100
     STEP_X = 300
@@ -54,6 +59,7 @@ class ProjectView:
         self.add_goal(goal=self.project.main_goal, x=self.X_0, y=self.Y_0)
 
     def delete_goal(self, goal_view):
+        """Delete a goal from the project."""
         self.canvas.controls.remove(goal_view)
         self._recursive_delete(goal_view.goal)
 
@@ -65,6 +71,7 @@ class ProjectView:
         self.canvas.update()
 
     def add_goal(self, goal, x, y, color=ft.Colors.AMBER):
+        """Add a goal to the project."""
         _view = GoalView(
             goal=goal,
             x=x,
@@ -88,13 +95,14 @@ class ProjectView:
         self.refresh_links()
 
     def add_subgoal(self, goal):
-        n = len(goal.child_goals)
-        _goal = Goal(name=f"{goal.name}.{n}", parent_goals=goal)
+        """Add a subgoal to a goal."""
+        n_child_goals = len(goal.child_goals)
+        _goal = Goal(name=f"{goal.name}.{n_child_goals}", parent_goals=goal)
         goal.child_goals.append(_goal)
 
         if goal == self.project.main_goal:
             # This is a Level 1 subgoal, pick a new color from the list
-            branch_color = self.BRANCH_COLORS[n % len(self.BRANCH_COLORS)]
+            branch_color = self.BRANCH_COLORS[n_child_goals % len(self.BRANCH_COLORS)]
         else:
             # This is Level 2+, inherit color from the parent's view
             branch_color = goal.view.main_container.bgcolor
@@ -109,10 +117,12 @@ class ProjectView:
         self.canvas.update()
 
     def refresh_links(self):
+        """Refresh the links between the goals."""
         for conn in self.connections:
             conn.update_path()
 
     def auto_layout(self, goal, start_x, start_y):
+        """Auto layout the goals in the project."""
         # 1. Update this goal's view position
         if goal.view:
             goal.view.left = start_x

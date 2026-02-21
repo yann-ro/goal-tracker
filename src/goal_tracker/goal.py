@@ -6,6 +6,8 @@ import flet.canvas as cv
 
 @dataclass
 class Goal:
+    """Goal is the model for the goal."""
+
     name: str = ""
     description: str = ""
     is_done: bool = False
@@ -16,16 +18,21 @@ class Goal:
     collapsed: bool = False
 
     def update_priority(self, new_priority: float) -> None:
+        """Update the priority of the goal."""
         self.priority = new_priority
 
     def mark_as_done(self) -> None:
+        """Mark the goal as done."""
         self.is_done = True
 
     def update_description(self, new_description: str) -> None:
+        """Update the description of the goal."""
         self.description = new_description
 
 
 class GoalView(ft.GestureDetector):
+    """GoalView is the view for the goal."""
+
     def __init__(
         self,
         goal: Goal,
@@ -117,6 +124,7 @@ class GoalView(ft.GestureDetector):
         )
 
     def handle_pan_update(self, e: ft.DragUpdateEvent):
+        """Handle the pan update event."""
         self.top += e.delta_y
         self.left += e.delta_x
         self.update()
@@ -124,6 +132,7 @@ class GoalView(ft.GestureDetector):
             self.on_move()
 
     def handle_check(self, e):
+        """Handle the check event."""
         is_done = self.checkbox.value
         self.main_container.opacity = 0.5 if is_done else 1.0
         self.text_display.style = ft.TextStyle(
@@ -153,7 +162,10 @@ class GoalView(ft.GestureDetector):
 
 
 class Connection(cv.Canvas):
+    """Connection is the view for the connection between two goals."""
+
     def __init__(self, start_view, end_view, color=ft.Colors.GREY_400):
+        """Initialize the connection."""
         super().__init__(expand=True)
         self.start_view = start_view
         self.end_view = end_view
@@ -164,6 +176,7 @@ class Connection(cv.Canvas):
         self.shapes = [self.path]
 
     def update_path(self):
+        """Update the path of the connection."""
         # ANCHORS: Center-Bottom of Parent -> Center-Top of Child
         x1 = self.start_view.left + (220 / 2)  # Center of the amber box
         y1 = self.start_view.top + 60  # Bottom of the box
@@ -187,4 +200,5 @@ class Connection(cv.Canvas):
             self.update()
 
     def did_mount(self):
+        """Did mount the connection."""
         self.update_path()
