@@ -1,4 +1,4 @@
-from .goal import Goal, GoalView
+from .goal import Goal, GoalView, Connection
 import flet as ft
 from dataclasses import dataclass
 
@@ -21,22 +21,34 @@ class ProjectView:
         self.name = name
         self.canvas = ft.Stack(expand=True)
         self.project = Project(name=name)
+
+        self.connections: list[Connection] = []
         self.init_page()
 
     def init_page(self) -> None:
-        # self.page.scroll = ft.ScrollMode.AUTO
+        self.canvas.width = 5000
+        self.canvas.height = 5000
+
         self.page.add(
             ft.Column(
-                [ft.Text(self.name, size=32, weight="bold"), self.canvas],
-                alignment=ft.MainAxisAlignment.CENTER,
-                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                expand=True,
+                [
+                    ft.Text(self.name, size=32, weight="bold"),
+                    ft.Row(
+                        [self.canvas],
+                        scroll=ft.ScrollMode.ALWAYS,
+                        expand=True,  # Fill remaining height
+                    ),
+                ],
+                scroll=ft.ScrollMode.ALWAYS,
+                expand=True,  # Fill page height
             )
         )
         self.add_goal(goal=self.project.main_goal, x=self.X_0, y=self.Y_0)
 
     def delete_goal(self, goal_view):
         self.canvas.controls.remove(goal_view)
+        self.auto_layout(self.project.main_goal, self.X_0, self.Y_0)
+        self.refresh_links()
         self.canvas.update()
 
     def add_goal(self, goal, x, y):
@@ -46,17 +58,62 @@ class ProjectView:
             y=y,
             on_delete=self.delete_goal,
             on_add_subgoal=self.add_subgoal,
+            on_move=self.refresh_links,
         )
         goal.view = _view
+
+        if goal.parent_goals and goal.parent_goals.view:
+            conn = Connection(goal.parent_goals.view, _view)
+            self.connections.append(conn)
+            self.canvas.controls.insert(0, conn)
+
         self.canvas.controls.append(_view)
-        self.canvas.update()
+        self.canvas.update()  # This renders everything at once
+
+        # Now that canvas.update() ran, the controls are on the page
+        self.refresh_links()
 
     def add_subgoal(self, goal):
-        x = goal.view.left
-        y = goal.view.top
         n = len(goal.child_goals)
-
         _goal = Goal(name=f"{goal.name}.{n}", parent_goals=goal)
-
         goal.child_goals.append(_goal)
-        self.add_goal(_goal, x=x + n * self.STEP_X, y=y + self.STEP_Y)
+
+        # Add it to the canvas first so it has a view
+        self.add_goal(_goal, 0, 0)
+
+        # Recalculate everything starting from the root
+        self.auto_layout(self.project.main_goal, self.X_0, self.Y_0)
+
+        self.refresh_links()
+        self.canvas.update()
+
+    def refresh_links(self):
+        for conn in self.connections:
+            conn.update_path()
+
+    def auto_layout(self, goal, start_x, start_y):
+        # 1. Update this goal's view position
+        if goal.view:
+            goal.view.left = start_x
+            goal.view.top = start_y
+
+        if not goal.child_goals:
+            return self.STEP_X  # Return the width this single node occupies
+
+        total_subtree_width = 0
+        current_x = start_x
+
+        # 2. Recursively position children
+        for child in goal.child_goals:
+            # Position child one level below (STEP_Y)
+            child_width = self.auto_layout(child, current_x, start_y + self.STEP_Y)
+            total_subtree_width += child_width
+            current_x += child_width
+
+        # 3. Optional: Center the parent above its children
+        if len(goal.child_goals) > 0:
+            center_offset = (total_subtree_width - self.STEP_X) / 2
+            # If you want the parent to stay centered, uncomment below:
+            goal.view.left = start_x + center_offset
+
+        return max(total_subtree_width, self.STEP_X)
