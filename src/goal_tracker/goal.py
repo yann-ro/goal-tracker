@@ -1,7 +1,15 @@
+"""Goal model and GoalView / Connection UI."""
+
 from __future__ import annotations
+
 from dataclasses import dataclass, field
+from typing import Callable
+
 import flet as ft
 import flet.canvas as cv
+
+from .constants import GOAL_NODE_HEIGHT, GOAL_NODE_WIDTH
+from .components import InlineEditText
 
 
 @dataclass
@@ -11,10 +19,10 @@ class Goal:
     name: str = ""
     description: str = ""
     is_done: bool = False
-    priority: float = 0
+    priority: float = 0.0
     parent_goals: Goal | None = None
     child_goals: list[Goal] = field(default_factory=list)
-    view = None
+    view: GoalView | None = None
     collapsed: bool = False
 
     def update_priority(self, new_priority: float) -> None:
@@ -38,22 +46,23 @@ class GoalView(ft.GestureDetector):
         goal: Goal,
         x: int,
         y: int,
-        on_delete,
-        on_add_subgoal,
-        on_move,
-        color=ft.Colors.AMBER,
+        on_delete: Callable[[GoalView], None],
+        on_add_subgoal: Callable[[Goal], None],
+        on_move: Callable[[], None],
+        on_goal_changed: Callable[[], None] | None = None,
+        color: str = ft.Colors.AMBER,
     ):
         super().__init__()
         self.goal = goal
         self.on_delete = on_delete
         self.on_add_subgoal = on_add_subgoal
         self.on_move = on_move
-        self.on_double_tap = self.enable_edit_mode
+        self.on_goal_changed = on_goal_changed
 
         self.left = x
         self.top = y
-
-        self.on_pan_update = self.handle_pan_update
+        # At least one handler required; drag disabled, use no-op tap
+        self.on_tap = lambda _: None
 
         self.checkbox = ft.Checkbox(
             fill_color=ft.Colors.GREEN,
@@ -61,33 +70,22 @@ class GoalView(ft.GestureDetector):
             on_change=self.handle_check,
         )
 
-        # 1. Update the Text control
-        self.text_control = ft.Text(
-            value=goal.name,
-            weight="bold",
-            text_align=ft.TextAlign.CENTER,  # Horizontal center of text
-        )
+        def _on_name_save(new_name: str) -> None:
+            goal.name = new_name
+            if self.on_goal_changed:
+                self.on_goal_changed()
 
-        # 2. Update the TextField control
-        self.edit_control = ft.TextField(
+        self.inline_label = InlineEditText(
             value=goal.name,
-            visible=False,
+            on_save=_on_name_save,
             text_size=14,
-            text_align=ft.TextAlign.CENTER,  # Horizontal center of input
-            border=ft.InputBorder.NONE,  # Removes the border that shifts the text
-            cursor_color=ft.Colors.BLACK,
-            on_submit=self.save_text,
-            on_blur=self.save_text,
+            weight="bold",
+            text_align=ft.TextAlign.CENTER,
         )
 
-        # 3. Update the Text Container
         self.text_container = ft.Container(
-            content=ft.Column(
-                [self.text_control, self.edit_control],
-                alignment=ft.MainAxisAlignment.CENTER,  # Vertical center
-                horizontal_alignment=ft.CrossAxisAlignment.CENTER,  # Horizontal center
-            ),
-            alignment=ft.Alignment.CENTER,  # Forces the container itself to center content
+            content=self.inline_label,
+            alignment=ft.Alignment.CENTER,
             expand=True,
         )
 
@@ -103,11 +101,11 @@ class GoalView(ft.GestureDetector):
                     ),
                 ],
             ),
-            width=220,
-            height=60,
+            width=GOAL_NODE_WIDTH,
+            height=GOAL_NODE_HEIGHT,
             bgcolor=color,
             padding=ft.Padding.only(left=5, right=10),
-            border=ft.Border.all(2, ft.Colors.BLACK38),
+            border=ft.Border.all(2, ft.Colors.BLACK_38),
             border_radius=30,
             expand=True,
         )
@@ -123,17 +121,20 @@ class GoalView(ft.GestureDetector):
             tight=True,
         )
 
-    def handle_pan_update(self, e: ft.DragUpdateEvent):
-        """Handle the pan update event."""
-        self.top += e.delta_y
-        self.left += e.delta_x
+    def handle_pan_update(self, e: ft.DragUpdateEvent) -> None:
+        """Handle the pan update event (Flet uses local_delta with .x/.y)."""
+        delta = getattr(e, "local_delta", None) or getattr(e, "global_delta", None)
+        if delta is not None:
+            self.left += getattr(delta, "x", 0) or 0
+            self.top += getattr(delta, "y", 0) or 0
         self.update()
         if self.on_move:
             self.on_move()
 
-    def handle_check(self, e):
+    def handle_check(self, e: ft.ControlEvent) -> None:
         """Handle the check event."""
         is_done = self.checkbox.value
+        self.goal.is_done = is_done
         self.main_container.opacity = 0.5 if is_done else 1.0
         self.text_container.style = ft.TextStyle(
             decoration=ft.TextDecoration.LINE_THROUGH
@@ -141,31 +142,19 @@ class GoalView(ft.GestureDetector):
             else ft.TextDecoration.NONE
         )
         self.update()
-
-    def enable_edit_mode(self, e):
-        """Switch from Text to TextField on double click."""
-        self.text_control.visible = False
-        self.edit_control.visible = True
-        self.edit_control.focus()
-        self.update()
-
-    def save_text(self, e):
-        """Save text and switch back to display mode."""
-        if self.edit_control.visible:
-            new_value = self.edit_control.value
-            self.goal.name = new_value
-            self.text_control.value = new_value
-
-            self.text_control.visible = True
-            self.edit_control.visible = False
-            self.update()
+        if self.on_goal_changed:
+            self.on_goal_changed()
 
 
 class Connection(cv.Canvas):
     """Connection is the view for the connection between two goals."""
 
-    def __init__(self, start_view, end_view, color=ft.Colors.GREY_400):
-        """Initialize the connection."""
+    def __init__(
+        self,
+        start_view: GoalView,
+        end_view: GoalView,
+        color: str = ft.Colors.GREY_400,
+    ) -> None:
         super().__init__(expand=True)
         self.start_view = start_view
         self.end_view = end_view
@@ -175,30 +164,33 @@ class Connection(cv.Canvas):
         )
         self.shapes = [self.path]
 
-    def update_path(self):
+    def update_path(self) -> None:
         """Update the path of the connection."""
-        # ANCHORS: Center-Bottom of Parent -> Center-Top of Child
-        x1 = self.start_view.left + (220 / 2)  # Center of the amber box
-        y1 = self.start_view.top + 60  # Bottom of the box
-
-        x2 = self.end_view.left + (220 / 2)  # Center of the box
-        y2 = self.end_view.top  # Top of the box
+        x1 = self.start_view.left + (GOAL_NODE_WIDTH / 2)
+        y1 = self.start_view.top + GOAL_NODE_HEIGHT
+        x2 = self.end_view.left + (GOAL_NODE_WIDTH / 2)
+        y2 = self.end_view.top
         v_offset = abs(y2 - y1) / 2
 
         self.path.elements = [
             cv.Path.MoveTo(x1, y1),
             cv.Path.CubicTo(
                 x1,
-                y1 + v_offset,  # Control point 1: Pulls DOWN from start
+                y1 + v_offset,
                 x2,
                 y2 - v_offset,
                 x2,
-                y2,  # End point
+                y2,
             ),
         ]
-        if self.page:
-            self.update()
+        # Only update if connection is already on the page
+        try:
+            if self.page is not None:
+                self.update()
+        except RuntimeError:
+            # Connection not yet on page, will update when added
+            pass
 
-    def did_mount(self):
+    def did_mount(self) -> None:
         """Did mount the connection."""
         self.update_path()
