@@ -1,7 +1,7 @@
 """ProjectView is the view for the project."""
 
 import flet as ft
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .goal import Goal, GoalView, Connection
 
@@ -10,7 +10,7 @@ from .goal import Goal, GoalView, Connection
 class Project:
     name: str = ""
     description: str = ""
-    main_goal = Goal(name="main_goal")
+    main_goal: Goal = field(default_factory=lambda: Goal(name="main_goal"))
 
 
 class ProjectView:
@@ -39,22 +39,20 @@ class ProjectView:
         self.init_page()
 
     def init_page(self) -> None:
+        """Initialize the page. Builds content (no title); caller adds it to the layout."""
         self.canvas.width = 5000
         self.canvas.height = 5000
 
-        self.page.add(
-            ft.Column(
-                [
-                    ft.Text(self.name, size=32, weight="bold"),
-                    ft.Row(
-                        [self.canvas],
-                        scroll=ft.ScrollMode.ALWAYS,
-                        expand=True,  # Fill remaining height
-                    ),
-                ],
-                scroll=ft.ScrollMode.ALWAYS,
-                expand=True,  # Fill page height
-            )
+        self.content = ft.Column(
+            [
+                ft.Row(
+                    [self.canvas],
+                    scroll=ft.ScrollMode.ALWAYS,
+                    expand=True,
+                ),
+            ],
+            scroll=ft.ScrollMode.ALWAYS,
+            expand=True,
         )
         self.add_goal(goal=self.project.main_goal, x=self.X_0, y=self.Y_0)
 
@@ -89,9 +87,16 @@ class ProjectView:
             self.canvas.controls.insert(0, conn)
 
         self.canvas.controls.append(_view)
-        self.canvas.update()  # This renders everything at once
 
-        # Now that canvas.update() ran, the controls are on the page
+        # Only update if canvas is already on the page
+        try:
+            if self.canvas.page is not None:
+                self.canvas.update()
+        except RuntimeError:
+            # Canvas not yet on page, will update when added
+            pass
+
+        # Refresh links (works even if not on page yet)
         self.refresh_links()
 
     def add_subgoal(self, goal):
@@ -114,7 +119,13 @@ class ProjectView:
         self.auto_layout(self.project.main_goal, self.X_0, self.Y_0)
 
         self.refresh_links()
-        self.canvas.update()
+        # Only update if canvas is already on the page
+        try:
+            if self.canvas.page is not None:
+                self.canvas.update()
+        except RuntimeError:
+            # Canvas not yet on page, will update when added
+            pass
 
     def refresh_links(self):
         """Refresh the links between the goals."""

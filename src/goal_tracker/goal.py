@@ -1,3 +1,5 @@
+""""""
+
 from __future__ import annotations
 from dataclasses import dataclass, field
 import flet as ft
@@ -135,7 +137,7 @@ class GoalView(ft.GestureDetector):
         """Handle the check event."""
         is_done = self.checkbox.value
         self.main_container.opacity = 0.5 if is_done else 1.0
-        self.text_display.style = ft.TextStyle(
+        self.text_container.style = ft.TextStyle(
             decoration=ft.TextDecoration.LINE_THROUGH
             if is_done
             else ft.TextDecoration.NONE
