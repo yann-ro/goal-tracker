@@ -165,30 +165,36 @@ class Connection(cv.Canvas):
         self.shapes = [self.path]
 
     def update_path(self) -> None:
-        """Update the path of the connection."""
-        x1 = self.start_view.left + (GOAL_NODE_WIDTH / 2)
-        y1 = self.start_view.top + GOAL_NODE_HEIGHT
-        x2 = self.end_view.left + (GOAL_NODE_WIDTH / 2)
-        y2 = self.end_view.top
-        v_offset = abs(y2 - y1) / 2
+        """Update the path for a horizontal (Left-to-Right) connection."""
+        # Start point: Middle-Right of the parent node
+        # Note: adding an offset for the 'Add' button if necessary
+        x1 = (
+            self.start_view.left + GOAL_NODE_WIDTH + 40
+        )  # +40 to account for the Add button
+        y1 = self.start_view.top + (GOAL_NODE_HEIGHT / 2)
+
+        # End point: Middle-Left of the child node
+        x2 = self.end_view.left
+        y2 = self.end_view.top + (GOAL_NODE_HEIGHT / 2)
+
+        # Horizontal offset for the Bezier curve
+        h_offset = abs(x2 - x1) / 2
 
         self.path.elements = [
             cv.Path.MoveTo(x1, y1),
             cv.Path.CubicTo(
-                x1,
-                y1 + v_offset,
-                x2,
-                y2 - v_offset,
+                x1 + h_offset,  # Control point 1 (pulls right)
+                y1,
+                x2 - h_offset,  # Control point 2 (pulls left)
+                y2,
                 x2,
                 y2,
             ),
         ]
-        # Only update if connection is already on the page
         try:
             if self.page is not None:
                 self.update()
         except RuntimeError:
-            # Connection not yet on page, will update when added
             pass
 
     def did_mount(self) -> None:

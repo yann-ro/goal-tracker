@@ -147,7 +147,7 @@ class ProjectView:
         self.canvas.controls.append(_view)
 
     def auto_layout(self, goal, start_x, start_y, silent: bool = False):
-        """Recursively positions nodes and calculates bounding box."""
+        """Recursively positions nodes horizontally (Left-to-Right)."""
         if goal == self.project.main_goal:
             self.max_reach_x = 0
             self.max_reach_y = 0
@@ -156,37 +156,39 @@ class ProjectView:
             goal.view.left = start_x
             goal.view.top = start_y
 
-            # Track furthest points reached for canvas sizing
+            # Track furthest points (X is now depth, Y is now width)
             self.max_reach_x = max(self.max_reach_x, start_x + (LAYOUT_STEP_X * 2))
             self.max_reach_y = max(self.max_reach_y, start_y + (LAYOUT_STEP_Y * 2))
 
         if not goal.child_goals:
-            return LAYOUT_STEP_X
+            return LAYOUT_STEP_Y  # Return height occupied
 
-        total_subtree_width = 0
-        current_x = start_x
+        total_subtree_height = 0
+        current_y = start_y
 
         for child in goal.child_goals:
-            child_width = self.auto_layout(
-                child, current_x, start_y + LAYOUT_STEP_Y, silent=silent
+            # Pass start_x + LAYOUT_STEP_X to move the child to the RIGHT
+            child_height = self.auto_layout(
+                child, start_x + LAYOUT_STEP_X, current_y, silent=silent
             )
-            total_subtree_width += child_width
-            current_x += child_width
+            total_subtree_height += child_height
+            current_y += child_height
 
+        # Center the parent vertically relative to its children
         if len(goal.child_goals) > 0:
-            center_offset = (total_subtree_width - LAYOUT_STEP_X) / 2
-            goal.view.left = start_x + center_offset
+            center_offset = (total_subtree_height - LAYOUT_STEP_Y) / 2
+            goal.view.top = start_y + center_offset
 
-        # Update actual canvas dimensions at the end of root recursion
         if goal == self.project.main_goal:
             if not silent:
                 self.update_canvas_size()
             else:
-                # During init, we set values directly without calling .update()
-                self.canvas.width = max(self.max_reach_x, self.page.width)
-                self.canvas.height = max(self.max_reach_y, self.page.height)
+                page_w = self.page.width if self.page.width else 1000
+                page_h = self.page.height if self.page.height else 1000
+                self.canvas.width = max(self.max_reach_x, page_w)
+                self.canvas.height = max(self.max_reach_y, page_h)
 
-        return max(total_subtree_width, LAYOUT_STEP_X)
+        return max(total_subtree_height, LAYOUT_STEP_Y)
 
     def add_subgoal(self, goal):
         n_child_goals = len(goal.child_goals)
