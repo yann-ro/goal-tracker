@@ -147,7 +147,7 @@ class ProjectHub:
                 spacing=0,
             ),
             border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
-            border_radius=ft.border_radius.only(top_left=6, top_right=6),
+            border_radius=ft.BorderRadius.only(top_left=6, top_right=6),
             padding=ft.Padding.symmetric(horizontal=5, vertical=2),
             bgcolor=bg_color,
         )

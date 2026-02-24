@@ -65,7 +65,7 @@ class GoalView(ft.GestureDetector):
         self.on_tap = lambda _: None
 
         self.checkbox = ft.Checkbox(
-            fill_color=ft.Colors.GREEN,
+            fill_color=color,
             shape=ft.CircleBorder(),
             on_change=self.handle_check,
         )

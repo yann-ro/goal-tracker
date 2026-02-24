@@ -1,10 +1,6 @@
-"""ProjectView is the view for the project."""
-
 from __future__ import annotations
-
 from dataclasses import dataclass, field
 from typing import Callable
-
 import flet as ft
 
 from .constants import (
@@ -26,7 +22,7 @@ class Project:
 
 
 class ProjectView:
-    """ProjectView is the view for the project."""
+    """ProjectView with screen-aware dynamic sizing and 2D scrolling."""
 
     BRANCH_COLORS = (
         ft.Colors.BLUE_400,
@@ -46,20 +42,44 @@ class ProjectView:
         self.page = page
         self.project = project
         self.on_project_changed = on_project_changed
-        self.canvas = ft.Stack(expand=True)
+
+        # Initialize canvas using the current window size as the base floor
+        self.canvas = ft.Stack(width=self.page.width, height=self.page.height)
         self.connections: list[Connection] = []
+
+        self.max_reach_x = 0
+        self.max_reach_y = 0
+
+        # Register a resize listener so the canvas grows if the window grows
+        self.page.on_resized = self.handle_window_resize
+
         self.init_page()
 
     @property
     def name(self) -> str:
-        """Single source of truth: project name from model."""
         return self.project.name
 
-    def init_page(self) -> None:
-        """Initialize the page. Builds content (no title); caller adds it to the layout."""
-        self.canvas.width = 5000
-        self.canvas.height = 5000
+    def handle_window_resize(self, e):
+        """Callback for window resize events."""
+        self.update_canvas_size()
 
+    def update_canvas_size(self):
+        """Logic to ensure canvas is the larger of (Tree Size) or (Window Size)."""
+        new_width = max(self.max_reach_x, self.page.width)
+        new_height = max(self.max_reach_y, self.page.height)
+
+        if self.canvas.width != new_width or self.canvas.height != new_height:
+            self.canvas.width = new_width
+            self.canvas.height = new_height
+            try:
+                # Only update if the canvas is already attached to the page
+                self.canvas.update()
+            except Exception:
+                pass
+
+    def init_page(self) -> None:
+        """Initialize the layout structure with 2D scrolling."""
+        # Row (Horizontal) inside Column (Vertical) handles 2D scrolling
         self.content = ft.Column(
             [
                 ft.Row(
@@ -71,55 +91,42 @@ class ProjectView:
             scroll=ft.ScrollMode.ALWAYS,
             expand=True,
         )
-        # Build canvas from existing tree (e.g. after load) or just the root
+
+        # 1. Build tree structure (adds GoalViews to canvas.controls)
         self._build_canvas_from_goal_tree(
             self.project.main_goal, LAYOUT_X_0, LAYOUT_Y_0, parent_color=None
         )
-        self.auto_layout(self.project.main_goal, LAYOUT_X_0, LAYOUT_Y_0)
+
+        # 2. Position nodes. silent=True prevents crashing during initialization
+        self.auto_layout(self.project.main_goal, LAYOUT_X_0, LAYOUT_Y_0, silent=True)
+
+        # 3. Draw connection lines
         self.refresh_links()
 
     def _build_canvas_from_goal_tree(
         self, goal: Goal, x: int, y: int, parent_color: str | None = None
     ) -> None:
-        """Add goal and all its descendants to the canvas (for loaded projects)."""
         if goal.view is not None:
             return
-        # Determine color: main goal is AMBER, others inherit from parent_color
-        if goal == self.project.main_goal:
-            node_color = ft.Colors.AMBER
-        elif parent_color is not None:
-            node_color = parent_color
-        else:
-            node_color = ft.Colors.AMBER  # Fallback
+
+        node_color = (
+            ft.Colors.AMBER
+            if goal == self.project.main_goal
+            else (parent_color or ft.Colors.AMBER)
+        )
         self.add_goal(goal, x, y, color=node_color)
-        # Recursively add children with correct colors
+
         for i, child in enumerate(goal.child_goals):
-            if goal == self.project.main_goal:
-                # Level 1 subgoals: use BRANCH_COLORS
-                child_color = self.BRANCH_COLORS[i % len(self.BRANCH_COLORS)]
-            else:
-                # Level 2+: inherit parent's color
-                child_color = node_color
+            child_color = (
+                self.BRANCH_COLORS[i % len(self.BRANCH_COLORS)]
+                if goal == self.project.main_goal
+                else node_color
+            )
             self._build_canvas_from_goal_tree(child, 0, 0, parent_color=child_color)
-
-    def delete_goal(self, goal_view: GoalView) -> None:
-        """Delete a goal from the project."""
-        self.canvas.controls.remove(goal_view)
-        self._recursive_delete(goal_view.goal)
-
-        if goal_view.goal.parent_goals:
-            goal_view.goal.parent_goals.child_goals.remove(goal_view.goal)
-
-        self.auto_layout(self.project.main_goal, LAYOUT_X_0, LAYOUT_Y_0)
-        self.refresh_links()
-        self.canvas.update()
-        if self.on_project_changed:
-            self.on_project_changed()
 
     def add_goal(
         self, goal: Goal, x: int, y: int, color: str = ft.Colors.AMBER
     ) -> None:
-        """Add a goal to the project."""
         _view = GoalView(
             goal=goal,
             x=x,
@@ -139,102 +146,102 @@ class ProjectView:
 
         self.canvas.controls.append(_view)
 
-        # Only update if canvas is already on the page
-        try:
-            if self.canvas.page is not None:
-                self.canvas.update()
-        except RuntimeError:
-            # Canvas not yet on page, will update when added
-            pass
-
-        # Refresh links (works even if not on page yet)
-        self.refresh_links()
-        if self.on_project_changed:
-            self.on_project_changed()
-
-    def add_subgoal(self, goal):
-        """Add a subgoal to a goal."""
-        n_child_goals = len(goal.child_goals)
-        _goal = Goal(name=f"{goal.name}.{n_child_goals}", parent_goals=goal)
-        goal.child_goals.append(_goal)
-
+    def auto_layout(self, goal, start_x, start_y, silent: bool = False):
+        """Recursively positions nodes and calculates bounding box."""
         if goal == self.project.main_goal:
-            # This is a Level 1 subgoal, pick a new color from the list
-            branch_color = self.BRANCH_COLORS[n_child_goals % len(self.BRANCH_COLORS)]
-        else:
-            # This is Level 2+, inherit color from the parent's view
-            branch_color = goal.view.main_container.bgcolor
+            self.max_reach_x = 0
+            self.max_reach_y = 0
 
-        # Add it to the canvas first so it has a view
-        self.add_goal(_goal, 0, 0, color=branch_color)
-
-        # Recalculate everything starting from the root
-        self.auto_layout(self.project.main_goal, LAYOUT_X_0, LAYOUT_Y_0)
-
-        self.refresh_links()
-        # Only update if canvas is already on the page
-        try:
-            if self.canvas.page is not None:
-                self.canvas.update()
-        except RuntimeError:
-            # Canvas not yet on page, will update when added
-            pass
-        if self.on_project_changed:
-            self.on_project_changed()
-
-    def refresh_links(self) -> None:
-        """Refresh the links between the goals."""
-        for conn in self.connections:
-            conn.update_path()
-
-    def auto_layout(self, goal, start_x, start_y):
-        """Auto layout the goals in the project."""
-        # 1. Update this goal's view position
         if goal.view:
             goal.view.left = start_x
             goal.view.top = start_y
 
+            # Track furthest points reached for canvas sizing
+            self.max_reach_x = max(self.max_reach_x, start_x + (LAYOUT_STEP_X * 2))
+            self.max_reach_y = max(self.max_reach_y, start_y + (LAYOUT_STEP_Y * 2))
+
         if not goal.child_goals:
-            return LAYOUT_STEP_X  # Return the width this single node occupies
+            return LAYOUT_STEP_X
 
         total_subtree_width = 0
         current_x = start_x
 
-        # 2. Recursively position children
         for child in goal.child_goals:
-            child_width = self.auto_layout(child, current_x, start_y + LAYOUT_STEP_Y)
+            child_width = self.auto_layout(
+                child, current_x, start_y + LAYOUT_STEP_Y, silent=silent
+            )
             total_subtree_width += child_width
             current_x += child_width
 
-        # 3. Center the parent above its children
         if len(goal.child_goals) > 0:
             center_offset = (total_subtree_width - LAYOUT_STEP_X) / 2
-            # If you want the parent to stay centered, uncomment below:
             goal.view.left = start_x + center_offset
+
+        # Update actual canvas dimensions at the end of root recursion
+        if goal == self.project.main_goal:
+            if not silent:
+                self.update_canvas_size()
+            else:
+                # During init, we set values directly without calling .update()
+                self.canvas.width = max(self.max_reach_x, self.page.width)
+                self.canvas.height = max(self.max_reach_y, self.page.height)
 
         return max(total_subtree_width, LAYOUT_STEP_X)
 
+    def add_subgoal(self, goal):
+        n_child_goals = len(goal.child_goals)
+        _goal = Goal(name=f"{goal.name}.{n_child_goals}", parent_goals=goal)
+        goal.child_goals.append(_goal)
+
+        branch_color = (
+            self.BRANCH_COLORS[n_child_goals % len(self.BRANCH_COLORS)]
+            if goal == self.project.main_goal
+            else goal.view.main_container.bgcolor
+        )
+
+        self.add_goal(_goal, 0, 0, color=branch_color)
+        self.auto_layout(self.project.main_goal, LAYOUT_X_0, LAYOUT_Y_0, silent=False)
+        self.refresh_links()
+
+        if self.on_project_changed:
+            self.on_project_changed()
+
+    def delete_goal(self, goal_view: GoalView) -> None:
+        if goal_view in self.canvas.controls:
+            self.canvas.controls.remove(goal_view)
+
+        self._recursive_delete(goal_view.goal)
+
+        if goal_view.goal.parent_goals:
+            goal_view.goal.parent_goals.child_goals.remove(goal_view.goal)
+
+        self.auto_layout(self.project.main_goal, LAYOUT_X_0, LAYOUT_Y_0, silent=False)
+        self.refresh_links()
+
+        if self.on_project_changed:
+            self.on_project_changed()
+
+    def refresh_links(self) -> None:
+        for conn in self.connections:
+            conn.update_path()
+
     def _recursive_delete(self, goal_to_remove):
-        # Delete all sub-children first
         for child in list(goal_to_remove.child_goals):
             self._recursive_delete(child)
 
-        # Remove the GoalView from the canvas
-        if goal_to_remove.view in self.canvas.controls:
+        if goal_to_remove.view and goal_to_remove.view in self.canvas.controls:
             self.canvas.controls.remove(goal_to_remove.view)
 
-        # Remove all connections associated with this goal
         self.connections = [
             c
             for c in self.connections
             if c.start_view != goal_to_remove.view and c.end_view != goal_to_remove.view
         ]
 
-        # Remove the connection lines from the canvas controls
-        for conn in list(self.canvas.controls):
-            if isinstance(conn, Connection):
+        for ctrl in list(self.canvas.controls):
+            if isinstance(ctrl, Connection):
                 if (
-                    conn.start_view == goal_to_remove.view
-                    or conn.end_view == goal_to_remove.view
+                    ctrl.start_view == goal_to_remove.view
+                    or ctrl.end_view == goal_to_remove.view
                 ):
-                    self.canvas.controls.remove(conn)
+                    self.canvas.controls.remove(ctrl)
