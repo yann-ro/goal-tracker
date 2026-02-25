@@ -61,12 +61,13 @@ class GoalView(ft.GestureDetector):
 
         self.left = x
         self.top = y
-        # At least one handler required; drag disabled, use no-op tap
         self.on_tap = lambda _: None
 
+        # 1. Initialize checkbox with the goal's actual state
         self.checkbox = ft.Checkbox(
             fill_color=color,
             shape=ft.CircleBorder(),
+            value=self.goal.is_done,  # FIX: Set initial value
             on_change=self.handle_check,
         )
 
@@ -75,13 +76,26 @@ class GoalView(ft.GestureDetector):
             if self.on_goal_changed:
                 self.on_goal_changed()
 
+        # 2. Apply initial text decoration
+        initial_decoration = (
+            ft.TextDecoration.LINE_THROUGH
+            if self.goal.is_done
+            else ft.TextDecoration.NONE
+        )
+
         self.inline_label = InlineEditText(
             value=goal.name,
             on_save=_on_name_save,
             text_size=14,
             weight="bold",
             text_align=ft.TextAlign.CENTER,
+            # Ensure InlineEditText supports a decoration/style prop or handle it here
         )
+
+        # Note: If InlineEditText doesn't have a decoration property,
+        # you may need to add one to that component or wrap it.
+        if hasattr(self.inline_label, "style"):
+            self.inline_label.style = ft.TextStyle(decoration=initial_decoration)
 
         self.text_container = ft.Container(
             content=self.inline_label,
@@ -89,6 +103,7 @@ class GoalView(ft.GestureDetector):
             expand=True,
         )
 
+        # 3. Apply initial opacity
         self.main_container = ft.Container(
             content=ft.Row(
                 controls=[
@@ -104,6 +119,7 @@ class GoalView(ft.GestureDetector):
             width=GOAL_NODE_WIDTH,
             height=GOAL_NODE_HEIGHT,
             bgcolor=color,
+            opacity=0.5 if self.goal.is_done else 1.0,  # FIX: Set initial opacity
             padding=ft.Padding.only(left=5, right=10),
             border=ft.Border.all(2, ft.Colors.BLACK_38),
             border_radius=30,
@@ -121,26 +137,23 @@ class GoalView(ft.GestureDetector):
             tight=True,
         )
 
-    def handle_pan_update(self, e: ft.DragUpdateEvent) -> None:
-        """Handle the pan update event (Flet uses local_delta with .x/.y)."""
-        delta = getattr(e, "local_delta", None) or getattr(e, "global_delta", None)
-        if delta is not None:
-            self.left += getattr(delta, "x", 0) or 0
-            self.top += getattr(delta, "y", 0) or 0
-        self.update()
-        if self.on_move:
-            self.on_move()
-
     def handle_check(self, e: ft.ControlEvent) -> None:
         """Handle the check event."""
         is_done = self.checkbox.value
         self.goal.is_done = is_done
+
+        # Sync the visuals
         self.main_container.opacity = 0.5 if is_done else 1.0
-        self.text_container.style = ft.TextStyle(
-            decoration=ft.TextDecoration.LINE_THROUGH
-            if is_done
-            else ft.TextDecoration.NONE
-        )
+
+        # FIX: Ensure you are targeting the text style correctly.
+        # ft.Container does not have a '.style' attribute; apply to the Text control inside.
+        if hasattr(self.inline_label, "style"):
+            self.inline_label.style = ft.TextStyle(
+                decoration=ft.TextDecoration.LINE_THROUGH
+                if is_done
+                else ft.TextDecoration.NONE
+            )
+
         self.update()
         if self.on_goal_changed:
             self.on_goal_changed()
