@@ -8,7 +8,8 @@ from dataclasses import dataclass
 import flet as ft
 
 from .components import InlineEditText, confirm_deletion
-from .constants import PROJECT_NAME_MAX_LENGTH
+from .constants import NEXT_ACTIONS_WIDTH, PROJECT_NAME_MAX_LENGTH
+from .next_actions import NextActionsPanel
 from .project import Project, ProjectView
 from .storage import CorruptStorageError, load_projects, save_projects
 
@@ -42,6 +43,7 @@ class ProjectHub:
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
         self.content_container = ft.Container(expand=True)
+        self.next_actions = NextActionsPanel()
 
         self._setup_page()
         self._load_or_create_default()
@@ -55,6 +57,13 @@ class ProjectHub:
         self.page.appbar = ft.AppBar(
             title=ft.Text("Project Hub", size=20, weight="bold"),
             bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
+            actions=[
+                ft.IconButton(
+                    icon=ft.Icons.CHECKLIST,
+                    tooltip="Que faire maintenant ?",
+                    on_click=lambda _: self.toggle_next_actions(),
+                )
+            ],
         )
 
         self.page.add(
@@ -62,7 +71,11 @@ class ProjectHub:
                 [
                     self.tab_row,
                     ft.Divider(height=1, thickness=1),
-                    self.content_container,
+                    ft.Row(
+                        [self.content_container, self.next_actions],
+                        expand=True,
+                        vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+                    ),
                 ],
                 expand=True,
             )
@@ -98,7 +111,7 @@ class ProjectHub:
                 view=ProjectView(
                     project=project,
                     page=self.page,
-                    on_project_changed=self._save,
+                    on_project_changed=self._handle_project_change,
                 ),
                 label=InlineEditText(
                     value=project.name,
@@ -117,6 +130,17 @@ class ProjectHub:
             save_projects([item.project for item in self._items])
         except OSError as e:
             self._show_message(f"Échec de la sauvegarde : {e}")
+
+    def _handle_project_change(self) -> None:
+        self._save()
+        if self.next_actions.visible:
+            self.next_actions.show_project(self._items[self.active_index].view)
+            self.page.update()
+
+    def toggle_next_actions(self) -> None:
+        """Affiche ou masque le panneau « Que faire maintenant ? »."""
+        self.next_actions.visible = not self.next_actions.visible
+        self.refresh_ui()
 
     def _show_message(self, text: str) -> None:
         self.page.show_dialog(ft.SnackBar(content=ft.Text(text)))
@@ -185,8 +209,13 @@ class ProjectHub:
         )
         if self._items:
             view = self._items[self.active_index].view
+            view.side_panel_width = (
+                NEXT_ACTIONS_WIDTH if self.next_actions.visible else 0
+            )
             view.update_canvas_size()
             self.content_container.content = view.content
+            if self.next_actions.visible:
+                self.next_actions.show_project(view)
         self.page.update()
 
     def add_project(self) -> None:

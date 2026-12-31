@@ -14,7 +14,15 @@ from .constants import (
     LAYOUT_X_0,
     LAYOUT_Y_0,
 )
-from .goal import Connection, Goal, GoalView
+from .goal import Connection, DependencyLink, Goal, GoalView
+from .goal_dialog import show_goal_dialog
+from .graph import (
+    iter_goals,
+    open_blockers,
+    progress,
+    remove_from_dependencies,
+    would_create_cycle,
+)
 
 
 @dataclass
@@ -53,6 +61,8 @@ class ProjectView:
 
         self.max_reach_x = 0
         self.max_reach_y = 0
+        # Width used next to the canvas by the side panel, when it is open
+        self.side_panel_width = 0
 
         self.init_page()
 
@@ -63,7 +73,8 @@ class ProjectView:
     def update_canvas_size(self) -> None:
         """Make the canvas fit the tree, and at least fill the visible area."""
         self.canvas.width = max(
-            self.max_reach_x, (self.page.width or 1000) - CANVAS_MARGIN_X
+            self.max_reach_x,
+            (self.page.width or 1000) - CANVAS_MARGIN_X - self.side_panel_width,
         )
         self.canvas.height = max(
             self.max_reach_y, (self.page.height or 1000) - CANVAS_MARGIN_Y
@@ -98,6 +109,8 @@ class ProjectView:
         )
 
         # 2. Position nodes and draw connection lines
+        self._rebuild_dependency_links()
+        self._refresh_states()
         self.relayout()
 
     def _build_canvas_from_goal_tree(
@@ -130,8 +143,9 @@ class ProjectView:
             y=y,
             on_delete=self.request_delete_goal,
             on_add_subgoal=self.add_subgoal,
-            on_move=self.refresh_links,
-            on_goal_changed=self.on_project_changed,
+            on_edit=self.edit_goal,
+            on_done_changed=self.set_goal_done,
+            on_goal_changed=self._handle_change,
             color=color,
         )
         goal.view = _view
@@ -192,9 +206,60 @@ class ProjectView:
 
         self.add_goal(_goal, 0, 0, color=branch_color)
         self.relayout()
+        self._handle_change()
 
+    def set_goal_done(self, goal: Goal, is_done: bool) -> None:
+        """Mark a goal as done or not, and show what it unblocks."""
+        goal.is_done = is_done
+        self._handle_change()
+
+    def edit_goal(self, goal: Goal) -> None:
+        """Open the dialog to edit the priority and dependencies of a goal."""
+        show_goal_dialog(
+            self.page,
+            self.project.main_goal,
+            goal,
+            on_save=lambda priority, blockers: self.update_goal(
+                goal, priority, blockers
+            ),
+        )
+
+    def update_goal(self, goal: Goal, priority: float, blockers: list[Goal]) -> None:
+        """Set the priority and blockers of a goal. Ignores blockers in a cycle."""
+        goal.priority = priority
+        goal.blocked_by = [b for b in blockers if not would_create_cycle(goal, b)]
+        self._rebuild_dependency_links()
+        self.refresh_links()
+        self._handle_change()
+
+    def _handle_change(self) -> None:
+        """Show the new state of every goal, then notify the owner of the view."""
+        self._refresh_states()
+        self._update_canvas()
         if self.on_project_changed:
             self.on_project_changed()
+
+    def _refresh_states(self) -> None:
+        """One change can affect any goal: progress above it, blocked goals."""
+        for goal in iter_goals(self.project.main_goal):
+            if goal.view:
+                goal.view.show_state(progress(goal), open_blockers(goal))
+
+    def _rebuild_dependency_links(self) -> None:
+        self.connections = [
+            c for c in self.connections if not isinstance(c, DependencyLink)
+        ]
+        links = [
+            DependencyLink(blocker.view, goal.view)
+            for goal in iter_goals(self.project.main_goal)
+            for blocker in goal.blocked_by
+            if blocker.view and goal.view
+        ]
+        self.connections += links
+        # First in the stack: drawn behind the nodes
+        self.canvas.controls = links + [
+            c for c in self.canvas.controls if not isinstance(c, DependencyLink)
+        ]
 
     def request_delete_goal(self, goal_view: GoalView) -> None:
         """Delete a goal, asking first when it would take subgoals with it."""
@@ -218,6 +283,7 @@ class ProjectView:
         if parent is None or goal not in parent.child_goals:
             return
         parent.child_goals.remove(goal)
+        remove_from_dependencies(self.project.main_goal, goal)
 
         # Compare by identity: Flet controls with equal properties are "equal"
         removed = self._subtree_view_ids(goal)
@@ -234,9 +300,7 @@ class ProjectView:
         ]
 
         self.relayout()
-
-        if self.on_project_changed:
-            self.on_project_changed()
+        self._handle_change()
 
     def refresh_links(self) -> None:
         for conn in self.connections:
