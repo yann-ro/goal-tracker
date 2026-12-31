@@ -2,11 +2,33 @@
 
 from __future__ import annotations
 
-from typing import Callable
+from collections.abc import Callable
 
 import flet as ft
 
 from .constants import GOAL_NAME_MAX_LENGTH
+
+
+def confirm_deletion(
+    page: ft.Page, title: str, message: str, on_confirm: Callable[[], None]
+) -> None:
+    """Ask before a deletion that cannot be undone."""
+
+    def _confirm(_e: ft.ControlEvent) -> None:
+        page.pop_dialog()
+        on_confirm()
+
+    page.show_dialog(
+        ft.AlertDialog(
+            modal=True,
+            title=ft.Text(title),
+            content=ft.Text(message),
+            actions=[
+                ft.TextButton("Annuler", on_click=lambda _: page.pop_dialog()),
+                ft.TextButton("Supprimer", on_click=_confirm),
+            ],
+        )
+    )
 
 
 class InlineEditText(ft.GestureDetector):
@@ -38,6 +60,9 @@ class InlineEditText(ft.GestureDetector):
             weight=weight,
             text_align=text_align,
             size=text_size,
+            max_lines=2,
+            overflow=ft.TextOverflow.ELLIPSIS,
+            tooltip=self._value,
         )
         self.edit_control = ft.TextField(
             value=self._value,
@@ -46,7 +71,8 @@ class InlineEditText(ft.GestureDetector):
             text_align=text_align,
             border=ft.InputBorder.NONE,
             cursor_color=ft.Colors.BLACK,
-            max_length=max_length,
+            # No max_length here: its counter does not fit in a goal node.
+            # The limit is applied in _save.
             on_submit=self._save,
             on_blur=self._save,
         )
@@ -64,29 +90,30 @@ class InlineEditText(ft.GestureDetector):
         )
         self.on_double_tap = self._enable_edit
 
-    def _enable_edit(self, _e: ft.ControlEvent) -> None:
+    async def _enable_edit(self, _e: ft.ControlEvent) -> None:
         self.text_control.visible = False
         self.edit_control.visible = True
         self.edit_control.value = self._value
-        self.edit_control.focus()
-        self.update()
+        self.update()  # The field must be visible before it can take focus
+        await self.edit_control.focus()
 
     def _save(self, _e: ft.ControlEvent) -> None:
         if not self.edit_control.visible:
             return
-        new_value = (self.edit_control.value or "").strip()
+        new_value = (self.edit_control.value or "").strip()[: self._max_length]
         if new_value:
             self._value = new_value
             self._on_save(new_value)
         self.text_control.value = self._value
+        self.text_control.tooltip = self._value
         self.text_control.visible = True
         self.edit_control.visible = False
         self.update()
 
-    def set_value(self, value: str) -> None:
-        """Update displayed value (e.g. after external change)."""
-        self._value = (value or "").strip()
-        self.text_control.value = self._value
-        if self.edit_control.visible:
-            self.edit_control.value = self._value
-        self.update()
+    def set_strikethrough(self, enabled: bool) -> None:
+        """Strike the text through or not. The caller updates the page."""
+        self.text_control.style = ft.TextStyle(
+            decoration=ft.TextDecoration.LINE_THROUGH
+            if enabled
+            else ft.TextDecoration.NONE
+        )

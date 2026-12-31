@@ -6,3 +6,6 @@ up:
 
 up-phone:
 	uv run flet run --ios
+
+test:
+	PYTHONPATH=src uv run python -m unittest discover -s tests

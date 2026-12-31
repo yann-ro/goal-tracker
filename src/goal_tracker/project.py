@@ -1,15 +1,20 @@
 from __future__ import annotations
+
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
+
 import flet as ft
 
+from .components import confirm_deletion
 from .constants import (
+    CANVAS_MARGIN_X,
+    CANVAS_MARGIN_Y,
     LAYOUT_STEP_X,
     LAYOUT_STEP_Y,
     LAYOUT_X_0,
     LAYOUT_Y_0,
 )
-from .goal import Goal, GoalView, Connection
+from .goal import Connection, Goal, GoalView
 
 
 @dataclass
@@ -43,15 +48,11 @@ class ProjectView:
         self.project = project
         self.on_project_changed = on_project_changed
 
-        # Initialize canvas using the current window size as the base floor
-        self.canvas = ft.Stack(width=self.page.width, height=self.page.height)
+        self.canvas = ft.Stack()
         self.connections: list[Connection] = []
 
         self.max_reach_x = 0
         self.max_reach_y = 0
-
-        # Register a resize listener so the canvas grows if the window grows
-        self.page.on_resized = self.handle_window_resize
 
         self.init_page()
 
@@ -59,23 +60,22 @@ class ProjectView:
     def name(self) -> str:
         return self.project.name
 
-    def handle_window_resize(self, e):
-        """Callback for window resize events."""
-        self.update_canvas_size()
+    def update_canvas_size(self) -> None:
+        """Make the canvas fit the tree, and at least fill the visible area."""
+        self.canvas.width = max(
+            self.max_reach_x, (self.page.width or 1000) - CANVAS_MARGIN_X
+        )
+        self.canvas.height = max(
+            self.max_reach_y, (self.page.height or 1000) - CANVAS_MARGIN_Y
+        )
+        self._update_canvas()
 
-    def update_canvas_size(self):
-        """Logic to ensure canvas is the larger of (Tree Size) or (Window Size)."""
-        new_width = max(self.max_reach_x, self.page.width)
-        new_height = max(self.max_reach_y, self.page.height)
-
-        if self.canvas.width != new_width or self.canvas.height != new_height:
-            self.canvas.width = new_width
-            self.canvas.height = new_height
-            try:
-                # Only update if the canvas is already attached to the page
-                self.canvas.update()
-            except Exception:
-                pass
+    def _update_canvas(self) -> None:
+        """Send canvas changes to the screen, if this project is displayed."""
+        try:
+            self.canvas.update()
+        except RuntimeError:
+            pass  # Not on the page yet: drawn when its tab is opened
 
     def init_page(self) -> None:
         """Initialize the layout structure with 2D scrolling."""
@@ -97,11 +97,8 @@ class ProjectView:
             self.project.main_goal, LAYOUT_X_0, LAYOUT_Y_0, parent_color=None
         )
 
-        # 2. Position nodes. silent=True prevents crashing during initialization
-        self.auto_layout(self.project.main_goal, LAYOUT_X_0, LAYOUT_Y_0, silent=True)
-
-        # 3. Draw connection lines
-        self.refresh_links()
+        # 2. Position nodes and draw connection lines
+        self.relayout()
 
     def _build_canvas_from_goal_tree(
         self, goal: Goal, x: int, y: int, parent_color: str | None = None
@@ -111,7 +108,7 @@ class ProjectView:
 
         node_color = (
             ft.Colors.AMBER
-            if goal == self.project.main_goal
+            if goal is self.project.main_goal
             else (parent_color or ft.Colors.AMBER)
         )
         self.add_goal(goal, x, y, color=node_color)
@@ -119,7 +116,7 @@ class ProjectView:
         for i, child in enumerate(goal.child_goals):
             child_color = (
                 self.BRANCH_COLORS[i % len(self.BRANCH_COLORS)]
-                if goal == self.project.main_goal
+                if goal is self.project.main_goal
                 else node_color
             )
             self._build_canvas_from_goal_tree(child, 0, 0, parent_color=child_color)
@@ -131,7 +128,7 @@ class ProjectView:
             goal=goal,
             x=x,
             y=y,
-            on_delete=self.delete_goal,
+            on_delete=self.request_delete_goal,
             on_add_subgoal=self.add_subgoal,
             on_move=self.refresh_links,
             on_goal_changed=self.on_project_changed,
@@ -146,12 +143,16 @@ class ProjectView:
 
         self.canvas.controls.append(_view)
 
-    def auto_layout(self, goal, start_x, start_y, silent: bool = False):
-        """Recursively positions nodes horizontally (Left-to-Right)."""
-        if goal == self.project.main_goal:
-            self.max_reach_x = 0
-            self.max_reach_y = 0
+    def relayout(self) -> None:
+        """Position every node, then resize the canvas and redraw the links."""
+        self.max_reach_x = 0
+        self.max_reach_y = 0
+        self.auto_layout(self.project.main_goal, LAYOUT_X_0, LAYOUT_Y_0)
+        self.refresh_links()
+        self.update_canvas_size()
 
+    def auto_layout(self, goal: Goal, start_x: float, start_y: float) -> float:
+        """Recursively positions nodes left to right; returns the height used."""
         if goal.view:
             goal.view.left = start_x
             goal.view.top = start_y
@@ -168,57 +169,71 @@ class ProjectView:
 
         for child in goal.child_goals:
             # Pass start_x + LAYOUT_STEP_X to move the child to the RIGHT
-            child_height = self.auto_layout(
-                child, start_x + LAYOUT_STEP_X, current_y, silent=silent
-            )
+            child_height = self.auto_layout(child, start_x + LAYOUT_STEP_X, current_y)
             total_subtree_height += child_height
             current_y += child_height
 
         # Center the parent vertically relative to its children
-        if len(goal.child_goals) > 0:
-            center_offset = (total_subtree_height - LAYOUT_STEP_Y) / 2
-            goal.view.top = start_y + center_offset
+        if goal.view:
+            goal.view.top = start_y + (total_subtree_height - LAYOUT_STEP_Y) / 2
 
-        if goal == self.project.main_goal:
-            if not silent:
-                self.update_canvas_size()
-            else:
-                page_w = self.page.width if self.page.width else 1000
-                page_h = self.page.height if self.page.height else 1000
-                self.canvas.width = max(self.max_reach_x, page_w)
-                self.canvas.height = max(self.max_reach_y, page_h)
-
-        return max(total_subtree_height, LAYOUT_STEP_Y)
+        return total_subtree_height
 
     def add_subgoal(self, goal):
         n_child_goals = len(goal.child_goals)
-        _goal = Goal(name=f"{goal.name}.{n_child_goals}", parent_goals=goal)
+        _goal = Goal(name=goal.next_child_name(), parent_goals=goal)
         goal.child_goals.append(_goal)
 
         branch_color = (
             self.BRANCH_COLORS[n_child_goals % len(self.BRANCH_COLORS)]
-            if goal == self.project.main_goal
+            if goal is self.project.main_goal
             else goal.view.main_container.bgcolor
         )
 
         self.add_goal(_goal, 0, 0, color=branch_color)
-        self.auto_layout(self.project.main_goal, LAYOUT_X_0, LAYOUT_Y_0, silent=False)
-        self.refresh_links()
+        self.relayout()
 
         if self.on_project_changed:
             self.on_project_changed()
 
+    def request_delete_goal(self, goal_view: GoalView) -> None:
+        """Delete a goal, asking first when it would take subgoals with it."""
+        goal = goal_view.goal
+        count = goal.count_descendants()
+        if count == 0:
+            self.delete_goal(goal_view)
+            return
+        confirm_deletion(
+            self.page,
+            title=f"Supprimer « {goal.name} » ?",
+            message=f"Sous-objectifs supprimés avec lui : {count}. "
+            "Cette action est irréversible.",
+            on_confirm=lambda: self.delete_goal(goal_view),
+        )
+
     def delete_goal(self, goal_view: GoalView) -> None:
-        if goal_view in self.canvas.controls:
-            self.canvas.controls.remove(goal_view)
+        """Delete a goal and its whole subtree. The main goal cannot be deleted."""
+        goal = goal_view.goal
+        parent = goal.parent_goals
+        if parent is None or goal not in parent.child_goals:
+            return
+        parent.child_goals.remove(goal)
 
-        self._recursive_delete(goal_view.goal)
+        # Compare by identity: Flet controls with equal properties are "equal"
+        removed = self._subtree_view_ids(goal)
+        removed_links = {
+            id(c)
+            for c in self.connections
+            if id(c.start_view) in removed or id(c.end_view) in removed
+        }
+        self.connections = [c for c in self.connections if id(c) not in removed_links]
+        self.canvas.controls = [
+            c
+            for c in self.canvas.controls
+            if id(c) not in removed and id(c) not in removed_links
+        ]
 
-        if goal_view.goal.parent_goals:
-            goal_view.goal.parent_goals.child_goals.remove(goal_view.goal)
-
-        self.auto_layout(self.project.main_goal, LAYOUT_X_0, LAYOUT_Y_0, silent=False)
-        self.refresh_links()
+        self.relayout()
 
         if self.on_project_changed:
             self.on_project_changed()
@@ -227,23 +242,9 @@ class ProjectView:
         for conn in self.connections:
             conn.update_path()
 
-    def _recursive_delete(self, goal_to_remove):
-        for child in list(goal_to_remove.child_goals):
-            self._recursive_delete(child)
-
-        if goal_to_remove.view and goal_to_remove.view in self.canvas.controls:
-            self.canvas.controls.remove(goal_to_remove.view)
-
-        self.connections = [
-            c
-            for c in self.connections
-            if c.start_view != goal_to_remove.view and c.end_view != goal_to_remove.view
-        ]
-
-        for ctrl in list(self.canvas.controls):
-            if isinstance(ctrl, Connection):
-                if (
-                    ctrl.start_view == goal_to_remove.view
-                    or ctrl.end_view == goal_to_remove.view
-                ):
-                    self.canvas.controls.remove(ctrl)
+    def _subtree_view_ids(self, goal: Goal) -> set[int]:
+        """Return the ids of the views of a goal and all its descendants."""
+        ids = {id(goal.view)}
+        for child in goal.child_goals:
+            ids |= self._subtree_view_ids(child)
+        return ids

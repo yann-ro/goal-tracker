@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from .goal import Goal
 from .project import Project
+
+
+class CorruptStorageError(Exception):
+    """The projects file is invalid. It was moved to backup_path."""
+
+    def __init__(self, backup_path: Path) -> None:
+        super().__init__(f"Invalid projects file, moved to {backup_path}")
+        self.backup_path = backup_path
 
 
 def _goal_to_dict(goal: Goal) -> dict[str, Any]:
@@ -66,21 +75,26 @@ def get_storage_path() -> Path:
 
 
 def load_projects() -> list[Project]:
-    """Load all projects from disk. Returns empty list if file missing or invalid."""
+    """Load all projects from disk. Returns an empty list if there is no file.
+
+    Raises CorruptStorageError if the content is invalid. The file is set aside
+    first, so that the next save does not overwrite it.
+    """
     path = get_storage_path()
     if not path.exists():
         return []
     try:
-        raw = path.read_text(encoding="utf-8")
-        data = json.loads(raw)
-        projects_data = data.get("projects", [])
-        return [_project_from_dict(p) for p in projects_data]
-    except (json.JSONDecodeError, KeyError, TypeError):
-        return []
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return [_project_from_dict(p) for p in data.get("projects", [])]
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        backup_path = path.with_name(f"{path.stem}.corrupt-{stamp}.json")
+        path.replace(backup_path)
+        raise CorruptStorageError(backup_path) from e
 
 
 def save_projects(projects: list[Project]) -> None:
-    """Save all projects to disk (atomic write to avoid corruption)."""
+    """Save all projects to disk. If it fails, the previous file is kept."""
     path = get_storage_path()
     data = {
         "version": 1,
@@ -91,9 +105,7 @@ def save_projects(projects: list[Project]) -> None:
     temp_path = path.with_suffix(".json.tmp")
     try:
         temp_path.write_text(json_str, encoding="utf-8")
-        temp_path.replace(path)  # Atomic on most filesystems
-    except Exception:
-        # Fallback: direct write if atomic fails
-        path.write_text(json_str, encoding="utf-8")
-        if temp_path.exists():
-            temp_path.unlink()
+        temp_path.replace(path)
+    except OSError:
+        temp_path.unlink(missing_ok=True)
+        raise

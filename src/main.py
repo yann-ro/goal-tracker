@@ -1,4 +1,5 @@
 import flet as ft
+
 from goal_tracker import ProjectHub
 
 
@@ -7,4 +8,4 @@ def main(page: ft.Page):
     ProjectHub(page)
 
 
-ft.app(target=main)
+ft.run(main)

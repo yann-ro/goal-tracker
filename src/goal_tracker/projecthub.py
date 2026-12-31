@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
+
 import flet as ft
 
+from .components import InlineEditText, confirm_deletion
 from .constants import PROJECT_NAME_MAX_LENGTH
-from .components import InlineEditText
 from .project import Project, ProjectView
-from .storage import load_projects, save_projects
+from .storage import CorruptStorageError, load_projects, save_projects
 
 
 def _validate_project_name(name: str) -> str:
@@ -16,15 +19,21 @@ def _validate_project_name(name: str) -> str:
     return s if s else "Sans titre"
 
 
+@dataclass(eq=False)
+class ProjectTab:
+    """An open project: its model, its view and its tab label."""
+
+    project: Project
+    view: ProjectView
+    label: InlineEditText
+
+
 class ProjectHub:
     """Gestionnaire principal des onglets et de la navigation."""
 
     def __init__(self, page: ft.Page) -> None:
         self.page = page
-        # Items: {"project": Project, "view": ProjectView}; project is single source of truth
-        self._items: list[dict] = []
-        # Tab label controls by index (InlineEditText), for refresh without losing edit state
-        self._tab_inline_edits: list[InlineEditText | None] = []
+        self._items: list[ProjectTab] = []
         self.active_index = 0
 
         self.tab_row = ft.Row(
@@ -41,6 +50,7 @@ class ProjectHub:
         """Configure l'apparence initiale de la page."""
         self.page.title = "Project Hub - Goal Dashboard"
         self.page.theme_mode = ft.ThemeMode.LIGHT
+        self.page.on_resize = self._handle_resize
 
         self.page.appbar = ft.AppBar(
             title=ft.Text("Project Hub", size=20, weight="bold"),
@@ -60,66 +70,68 @@ class ProjectHub:
 
     def _load_or_create_default(self) -> None:
         """Load projects from storage or create one default project."""
-        loaded = load_projects()
-        if loaded:
-            for project in loaded:
-                view = ProjectView(
+        warning = None
+        try:
+            loaded = load_projects()
+        except CorruptStorageError as e:
+            loaded = []
+            warning = (
+                "Le fichier de projets est illisible. "
+                f"Il a été conservé ici : {e.backup_path}"
+            )
+        for project in loaded:
+            self._add_tab(project)
+        if not loaded:
+            self._add_tab(Project(name="Projet 1"))
+            # Save only when creating default (not when loading existing)
+            self._save()
+        self.active_index = 0
+        self.refresh_ui()
+        if warning:
+            self._show_message(warning)
+
+    def _add_tab(self, project: Project) -> None:
+        """Append one project and set it active. Does not refresh UI."""
+        self._items.append(
+            ProjectTab(
+                project=project,
+                view=ProjectView(
                     project=project,
                     page=self.page,
                     on_project_changed=self._save,
-                )
-                self._items.append({"project": project, "view": view})
-                self._tab_inline_edits.append(None)
-            self.active_index = 0
-        else:
-            self._add_project_model("Projet 1")
-            # Save only when creating default (not when loading existing)
-            self._save()
-        self.refresh_ui()
-
-    def _add_project_model(self, name: str) -> None:
-        """Append one project (model + view) and set active. Does not refresh UI."""
-        project = Project(name=_validate_project_name(name))
-        view = ProjectView(
-            project=project,
-            page=self.page,
-            on_project_changed=self._save,
+                ),
+                label=InlineEditText(
+                    value=project.name,
+                    on_save=self._on_tab_name_save(project),
+                    text_size=13,
+                    text_align=ft.TextAlign.LEFT,
+                    max_length=PROJECT_NAME_MAX_LENGTH,
+                ),
+            )
         )
-        self._items.append({"project": project, "view": view})
-        self._tab_inline_edits.append(None)
         self.active_index = len(self._items) - 1
 
     def _save(self) -> None:
         """Persist current projects to disk."""
-        projects = [item["project"] for item in self._items]
-        save_projects(projects)
+        try:
+            save_projects([item.project for item in self._items])
+        except OSError as e:
+            self._show_message(f"Échec de la sauvegarde : {e}")
+
+    def _show_message(self, text: str) -> None:
+        self.page.show_dialog(ft.SnackBar(content=ft.Text(text)))
+
+    def _handle_resize(self, _e: ft.PageResizeEvent) -> None:
+        """Only the visible project follows the window; others do when opened."""
+        self._items[self.active_index].view.update_canvas_size()
 
     def build_tab_ui(self, index: int, is_selected: bool) -> ft.Control:
         """Construit l'interface d'un onglet avec InlineEditText (édition au double-clic)."""
         item = self._items[index]
-        project = item["project"]
-        name = project.name
-
-        # Reuse or create InlineEditText for this tab
-        while len(self._tab_inline_edits) <= index:
-            self._tab_inline_edits.append(None)
-        inline_edit = self._tab_inline_edits[index]
-        if inline_edit is None:
-            inline_edit = InlineEditText(
-                value=name,
-                on_save=self._on_tab_name_save(index),
-                text_size=13,
-                weight="bold" if is_selected else "normal",
-                text_align=ft.TextAlign.LEFT,
-                max_length=PROJECT_NAME_MAX_LENGTH,
-            )
-            self._tab_inline_edits[index] = inline_edit
-        else:
-            inline_edit.set_value(name)
-            inline_edit.text_control.weight = "bold" if is_selected else "normal"
+        item.label.text_control.weight = "bold" if is_selected else "normal"
 
         tab_content = ft.Container(
-            content=inline_edit,
+            content=item.label,
             padding=ft.Padding.all(5),
             on_click=lambda _: self.set_active(index),
         )
@@ -140,7 +152,7 @@ class ProjectHub:
                         width=28,
                         height=28,
                         visible=len(self._items) > 1,
-                        on_click=lambda _: self.close_project(index),
+                        on_click=lambda _: self.request_close_project(index),
                     ),
                 ],
                 tight=True,
@@ -152,13 +164,11 @@ class ProjectHub:
             bgcolor=bg_color,
         )
 
-    def _on_tab_name_save(self, index: int):
+    def _on_tab_name_save(self, project: Project) -> Callable[[str], None]:
         """Return callback that updates project name and persists."""
 
         def _save(new_name: str) -> None:
-            if index < 0 or index >= len(self._items):
-                return
-            self._items[index]["project"].name = _validate_project_name(new_name)
+            project.name = _validate_project_name(new_name)
             self._save()
             self.page.update()
 
@@ -174,16 +184,18 @@ class ProjectHub:
             ft.IconButton(ft.Icons.ADD, on_click=lambda _: self.add_project())
         )
         if self._items:
-            self.content_container.content = self._items[self.active_index][
-                "view"
-            ].content
+            view = self._items[self.active_index].view
+            view.update_canvas_size()
+            self.content_container.content = view.content
         self.page.update()
 
     def add_project(self) -> None:
         """Ajoute un nouveau projet et rafraîchit l'UI."""
-        new_index = len(self._items)
-        name = f"Projet {new_index + 1}"
-        self._add_project_model(name)
+        used = {item.project.name for item in self._items}
+        n = len(self._items) + 1
+        while f"Projet {n}" in used:
+            n += 1
+        self._add_tab(Project(name=f"Projet {n}"))
         self._save()
         self.refresh_ui()
 
@@ -194,13 +206,28 @@ class ProjectHub:
         self.active_index = index
         self.refresh_ui()
 
+    def request_close_project(self, index: int) -> None:
+        """Demande confirmation : fermer un onglet supprime le projet."""
+        item = self._items[index]
+
+        def _close() -> None:
+            if item in self._items:
+                self.close_project(self._items.index(item))
+
+        confirm_deletion(
+            self.page,
+            title=f"Supprimer « {item.project.name} » ?",
+            message="Fermer cet onglet supprime le projet et tous ses objectifs. "
+            "Cette action est irréversible.",
+            on_confirm=_close,
+        )
+
     def close_project(self, index: int) -> None:
         """Ferme un onglet et recalcule l'index actif."""
         if len(self._items) <= 1:
             return
         self._items.pop(index)
-        self._tab_inline_edits.pop(index)
-        if self.active_index >= len(self._items):
-            self.active_index = len(self._items) - 1
+        if index < self.active_index or self.active_index >= len(self._items):
+            self.active_index -= 1
         self._save()
         self.refresh_ui()

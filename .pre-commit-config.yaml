@@ -19,7 +19,7 @@ repos:
     hooks:
       - id: ty
         name: 🤓 Check type (ty)
-        entry: uvx ty check . --ignore unresolved-import
+        entry: uvx ty check . --ignore import-not-found
         language: python
         files: \.py$
         pass_filenames: false

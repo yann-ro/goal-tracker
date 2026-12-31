@@ -10,6 +10,10 @@ LAYOUT_Y_0 = 100
 LAYOUT_STEP_X = 300
 LAYOUT_STEP_Y = 100
 
+# Space around the canvas taken by the app bar, the tabs and the page padding
+CANVAS_MARGIN_X = 40
+CANVAS_MARGIN_Y = 160
+
 # Validation
 PROJECT_NAME_MAX_LENGTH = 100
 GOAL_NAME_MAX_LENGTH = 200

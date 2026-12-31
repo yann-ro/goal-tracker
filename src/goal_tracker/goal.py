@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
 
 import flet as ft
 import flet.canvas as cv
 
-from .constants import GOAL_NODE_HEIGHT, GOAL_NODE_WIDTH
 from .components import InlineEditText
+from .constants import GOAL_NODE_HEIGHT, GOAL_NODE_WIDTH
 
 
-@dataclass
+@dataclass(eq=False)
 class Goal:
-    """Goal is the model for the goal."""
+    """Goal is the model for the goal.
+
+    Goals are compared by identity: two goals may have the same content.
+    """
 
     name: str = ""
     description: str = ""
@@ -24,6 +27,18 @@ class Goal:
     child_goals: list[Goal] = field(default_factory=list)
     view: GoalView | None = None
     collapsed: bool = False
+
+    def count_descendants(self) -> int:
+        """Return how many goals are below this one, at any depth."""
+        return sum(1 + child.count_descendants() for child in self.child_goals)
+
+    def next_child_name(self) -> str:
+        """Return a default name that no direct subgoal uses yet."""
+        used = {child.name for child in self.child_goals}
+        n = len(self.child_goals)
+        while f"{self.name}.{n}" in used:
+            n += 1
+        return f"{self.name}.{n}"
 
     def update_priority(self, new_priority: float) -> None:
         """Update the priority of the goal."""
@@ -63,11 +78,10 @@ class GoalView(ft.GestureDetector):
         self.top = y
         self.on_tap = lambda _: None
 
-        # 1. Initialize checkbox with the goal's actual state
         self.checkbox = ft.Checkbox(
             fill_color=color,
             shape=ft.CircleBorder(),
-            value=self.goal.is_done,  # FIX: Set initial value
+            value=self.goal.is_done,
             on_change=self.handle_check,
         )
 
@@ -76,26 +90,14 @@ class GoalView(ft.GestureDetector):
             if self.on_goal_changed:
                 self.on_goal_changed()
 
-        # 2. Apply initial text decoration
-        initial_decoration = (
-            ft.TextDecoration.LINE_THROUGH
-            if self.goal.is_done
-            else ft.TextDecoration.NONE
-        )
-
         self.inline_label = InlineEditText(
             value=goal.name,
             on_save=_on_name_save,
             text_size=14,
             weight="bold",
             text_align=ft.TextAlign.CENTER,
-            # Ensure InlineEditText supports a decoration/style prop or handle it here
         )
-
-        # Note: If InlineEditText doesn't have a decoration property,
-        # you may need to add one to that component or wrap it.
-        if hasattr(self.inline_label, "style"):
-            self.inline_label.style = ft.TextStyle(decoration=initial_decoration)
+        self.inline_label.set_strikethrough(self.goal.is_done)
 
         self.text_container = ft.Container(
             content=self.inline_label,
@@ -103,7 +105,6 @@ class GoalView(ft.GestureDetector):
             expand=True,
         )
 
-        # 3. Apply initial opacity
         self.main_container = ft.Container(
             content=ft.Row(
                 controls=[
@@ -112,6 +113,8 @@ class GoalView(ft.GestureDetector):
                     ft.IconButton(
                         icon=ft.Icons.DELETE_OUTLINE,
                         icon_size=18,
+                        # The main goal is the root of the graph: it always stays
+                        visible=self.goal.parent_goals is not None,
                         on_click=lambda _: self.on_delete(self),
                     ),
                 ],
@@ -119,7 +122,7 @@ class GoalView(ft.GestureDetector):
             width=GOAL_NODE_WIDTH,
             height=GOAL_NODE_HEIGHT,
             bgcolor=color,
-            opacity=0.5 if self.goal.is_done else 1.0,  # FIX: Set initial opacity
+            opacity=0.5 if self.goal.is_done else 1.0,
             padding=ft.Padding.only(left=5, right=10),
             border=ft.Border.all(2, ft.Colors.BLACK_38),
             border_radius=30,
@@ -139,21 +142,10 @@ class GoalView(ft.GestureDetector):
 
     def handle_check(self, e: ft.ControlEvent) -> None:
         """Handle the check event."""
-        is_done = self.checkbox.value
+        is_done = bool(self.checkbox.value)
         self.goal.is_done = is_done
-
-        # Sync the visuals
         self.main_container.opacity = 0.5 if is_done else 1.0
-
-        # FIX: Ensure you are targeting the text style correctly.
-        # ft.Container does not have a '.style' attribute; apply to the Text control inside.
-        if hasattr(self.inline_label, "style"):
-            self.inline_label.style = ft.TextStyle(
-                decoration=ft.TextDecoration.LINE_THROUGH
-                if is_done
-                else ft.TextDecoration.NONE
-            )
-
+        self.inline_label.set_strikethrough(is_done)
         self.update()
         if self.on_goal_changed:
             self.on_goal_changed()
