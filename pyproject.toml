@@ -1,21 +1,23 @@
 [project]
 name = "goal-tracker"
 version = "0.1.0"
-description = ""
+description = "Décompose tes objectifs en graphe et vois quoi faire maintenant"
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [
     { name = "Yann Rodriguez", email = "yann.rodriguez@wanadoo.fr" }
 ]
 dependencies = [
-    "flet[all]>=0.80.5",
+    # Exact version: the website installs it in the browser, next to a web client
+    # taken from flet-web. The two must match.
+    "flet==0.80.5",
 ]
 
 [dependency-groups]
 dev = [
-    "flet-cli>=0.80.5",
-    "flet-desktop>=0.80.5",
-    "flet-web>=0.80.5",
+    "flet-cli==0.80.5",
+    "flet-desktop==0.80.5",
+    "flet-web==0.80.5",
     "pre-commit>=4.5.1",
     "ruff>=0.15.1",
     "ty>=0.0.17",
@@ -26,6 +28,10 @@ org = "com.mycompany"
 product = "goal-tracker"
 company = "Flet"
 copyright = "Copyright (C) 2023-2026 by Flet"
+
+# GitHub Pages only serves files: with "path", reloading a route would be a 404
+[tool.flet.web]
+route_url_strategy = "hash"
 
 [tool.flet.app]
 path = "src"

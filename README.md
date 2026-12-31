@@ -1,5 +1,11 @@
 # GoalTracker app
 
+**Live version:** https://yann-ro.github.io/goal-tracker/
+
+It runs entirely in your browser, which keeps your goals: they are not sent anywhere,
+and they are not shared between devices or with the desktop app. Each push to `main`
+runs the tests, then publishes the site (`.github/workflows/pages.yml`).
+
 ## Run the app
 
 ### uv

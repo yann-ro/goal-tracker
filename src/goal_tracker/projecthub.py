@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 import flet as ft
@@ -44,8 +44,14 @@ class ProjectTab:
 class ProjectHub:
     """Gestionnaire principal des onglets et de la navigation."""
 
-    def __init__(self, page: ft.Page) -> None:
+    def __init__(
+        self,
+        page: ft.Page,
+        copy_saved_files: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
+        """copy_saved_files is called after each save, where files do not last."""
         self.page = page
+        self._copy_saved_files = copy_saved_files
         self._items: list[ProjectTab] = []
         self.active_index = 0
 
@@ -136,6 +142,7 @@ class ProjectHub:
             save_dark_mode(dark_mode)
         except OSError as e:
             self._show_message(f"Le thème n'a pas pu être enregistré : {e}")
+        self._start_copy()
         self.refresh_ui()
 
     def _load_or_create_default(self) -> None:
@@ -188,6 +195,17 @@ class ProjectHub:
             save_projects([item.project for item in self._items])
         except OSError as e:
             self._show_message(f"Échec de la sauvegarde : {e}")
+        self._start_copy()
+
+    def _start_copy(self) -> None:
+        if self._copy_saved_files is not None:
+            self.page.run_task(self._copy_or_warn, self._copy_saved_files)
+
+    async def _copy_or_warn(self, copy: Callable[[], Awaitable[None]]) -> None:
+        try:
+            await copy()
+        except Exception as e:  # noqa: BLE001 - whatever the browser reports
+            self._show_message(f"Échec de la sauvegarde dans le navigateur : {e}")
 
     def _handle_project_change(self) -> None:
         self._save()
