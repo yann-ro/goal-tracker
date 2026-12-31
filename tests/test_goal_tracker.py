@@ -41,6 +41,9 @@ class ProjectViewTest(unittest.TestCase):
     def names(self) -> list[str]:
         return [g.name for g in self.root.child_goals]
 
+    def count_nodes(self) -> int:
+        return sum(isinstance(c, GoalView) for c in self.view.canvas.controls)
+
     def test_new_subgoal_name_is_unique_after_a_deletion(self) -> None:
         for _ in range(3):
             self.view.add_subgoal(self.root)
@@ -51,7 +54,7 @@ class ProjectViewTest(unittest.TestCase):
     def test_main_goal_cannot_be_deleted(self) -> None:
         self.view.add_subgoal(self.root)
         self.view.delete_goal(view_of(self.root))
-        self.assertEqual(len(self.view.canvas.controls), 3)  # 2 nodes, 1 link
+        self.assertEqual(self.count_nodes(), 2)
 
     def test_delete_removes_the_subtree_and_its_links(self) -> None:
         self.view.add_subgoal(self.root)
@@ -65,7 +68,7 @@ class ProjectViewTest(unittest.TestCase):
         self.assertIs(self.view.connections[0].end_view, second.view)
         links = [c for c in self.view.canvas.controls if isinstance(c, Connection)]
         self.assertEqual(len(links), 1)
-        self.assertEqual(len(self.view.canvas.controls), 3)
+        self.assertEqual(self.count_nodes(), 2)
 
     def test_confirmation_only_when_there_are_subgoals(self) -> None:
         self.view.add_subgoal(self.root)
@@ -78,6 +81,14 @@ class ProjectViewTest(unittest.TestCase):
         self.page.show_dialog.assert_called_once()
         self.assertEqual(goal.child_goals, [])
 
+    def test_fit_scale_shows_the_whole_graph(self) -> None:
+        self.assertEqual(self.view.fit_scale(), 1)
+        for _ in range(12):
+            self.view.add_subgoal(self.root)
+        scale = self.view.fit_scale()
+        self.assertLess(scale, 1)
+        self.assertLessEqual(self.view.max_reach_y * scale, self.page.height)
+
     def test_nodes_do_not_overlap(self) -> None:
         for _ in range(3):
             self.view.add_subgoal(self.root)
@@ -89,6 +100,15 @@ class ProjectViewTest(unittest.TestCase):
         self.assertEqual(len(positions), len(nodes))
         self.assertGreater(self.view.canvas.width, max(x for x, _ in positions))
         self.assertGreater(self.view.canvas.height, max(y for _, y in positions))
+
+
+class SettingsTest(StorageTestCase):
+    def test_dark_mode(self) -> None:
+        self.assertIsNone(storage.load_dark_mode())
+        storage.save_dark_mode(True)
+        self.assertIs(storage.load_dark_mode(), True)
+        self.path.with_name("settings.json").write_text("{broken")
+        self.assertIsNone(storage.load_dark_mode())
 
 
 class StorageTest(StorageTestCase):
@@ -146,6 +166,15 @@ class ProjectHubTest(StorageTestCase):
         self.hub.set_active(2)
         self.hub.close_project(2)
         self.assertEqual(self.names()[self.hub.active_index], "B")
+
+    def test_panel_replaces_the_graph_on_a_phone(self) -> None:
+        self.hub.toggle_next_actions()
+        self.assertTrue(self.hub.content_container.visible)
+        self.page.width = 375
+        self.hub.refresh_ui()
+        self.assertFalse(self.hub.content_container.visible)
+        self.hub.toggle_next_actions()
+        self.assertTrue(self.hub.content_container.visible)
 
     def test_close_asks_first(self) -> None:
         self.hub.request_close_project(0)

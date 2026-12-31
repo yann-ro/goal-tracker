@@ -7,12 +7,17 @@ import flet as ft
 
 from .components import confirm_deletion
 from .constants import (
-    CANVAS_MARGIN_X,
-    CANVAS_MARGIN_Y,
+    ADD_BUTTON_SIZE,
+    GOAL_NODE_HEIGHT,
+    GOAL_NODE_WIDTH,
+    HINT_HEIGHT,
     LAYOUT_STEP_X,
     LAYOUT_STEP_Y,
     LAYOUT_X_0,
     LAYOUT_Y_0,
+    MAX_ZOOM,
+    MIN_ZOOM,
+    TOP_BAR_HEIGHT,
 )
 from .goal import Connection, DependencyLink, Goal, GoalView
 from .goal_dialog import show_goal_dialog
@@ -23,6 +28,7 @@ from .graph import (
     remove_from_dependencies,
     would_create_cycle,
 )
+from .theme import BRANCH_COLORS
 
 
 @dataclass
@@ -31,20 +37,11 @@ class Project:
 
     name: str = ""
     description: str = ""
-    main_goal: Goal = field(default_factory=lambda: Goal(name="main_goal"))
+    main_goal: Goal = field(default_factory=lambda: Goal(name="Mon objectif"))
 
 
 class ProjectView:
-    """ProjectView with screen-aware dynamic sizing and 2D scrolling."""
-
-    BRANCH_COLORS = (
-        ft.Colors.BLUE_400,
-        ft.Colors.GREEN_400,
-        ft.Colors.PURPLE_400,
-        ft.Colors.ORANGE_400,
-        ft.Colors.PINK_400,
-        ft.Colors.CYAN_400,
-    )
+    """Graph of a project."""
 
     def __init__(
         self,
@@ -71,14 +68,12 @@ class ProjectView:
         return self.project.name
 
     def update_canvas_size(self) -> None:
-        """Make the canvas fit the tree, and at least fill the visible area."""
-        self.canvas.width = max(
-            self.max_reach_x,
-            (self.page.width or 1000) - CANVAS_MARGIN_X - self.side_panel_width,
-        )
-        self.canvas.height = max(
-            self.max_reach_y, (self.page.height or 1000) - CANVAS_MARGIN_Y
-        )
+        """Make the canvas fit the tree."""
+        self.canvas.width = self.max_reach_x
+        self.canvas.height = self.max_reach_y
+        self.hint.visible = not self.project.main_goal.child_goals
+        if self.hint.visible:
+            self.canvas.height += HINT_HEIGHT
         self._update_canvas()
 
     def _update_canvas(self) -> None:
@@ -89,17 +84,29 @@ class ProjectView:
             pass  # Not on the page yet: drawn when its tab is opened
 
     def init_page(self) -> None:
-        """Initialize the layout structure with 2D scrolling."""
-        # Row (Horizontal) inside Column (Vertical) handles 2D scrolling
-        self.content = ft.Column(
+        """Build the graph, in an area to drag and zoom."""
+        self.viewer = ft.InteractiveViewer(
+            content=self.canvas,
+            constrained=False,
+            boundary_margin=ft.Margin.all(2000),
+            min_scale=MIN_ZOOM,
+            max_scale=MAX_ZOOM,
+            expand=True,
+        )
+        self.hint = ft.Text(
+            "Double-cliquez sur l'objectif pour le renommer, "
+            "puis sur + pour le décomposer.",
+            color=ft.Colors.ON_SURFACE_VARIANT,
+            left=LAYOUT_X_0,
+            top=LAYOUT_Y_0 + GOAL_NODE_HEIGHT + 16,
+            width=GOAL_NODE_WIDTH,
+        )
+        self.canvas.controls.append(self.hint)
+        self.content = ft.Stack(
             [
-                ft.Row(
-                    [self.canvas],
-                    scroll=ft.ScrollMode.ALWAYS,
-                    expand=True,
-                ),
+                ft.Container(self.viewer, left=0, top=0, right=0, bottom=0),
+                ft.Container(self._build_zoom_bar(), left=16, bottom=16),
             ],
-            scroll=ft.ScrollMode.ALWAYS,
             expand=True,
         )
 
@@ -113,6 +120,54 @@ class ProjectView:
         self._refresh_states()
         self.relayout()
 
+    def _build_zoom_bar(self) -> ft.Control:
+        def _button(icon: ft.IconData, tooltip: str, on_click) -> ft.IconButton:
+            return ft.IconButton(
+                icon=icon,
+                icon_size=18,
+                icon_color=ft.Colors.ON_SURFACE_VARIANT,
+                tooltip=tooltip,
+                on_click=on_click,
+            )
+
+        async def _zoom_in(_e: ft.ControlEvent) -> None:
+            await self.viewer.zoom(1.25)
+
+        async def _zoom_out(_e: ft.ControlEvent) -> None:
+            await self.viewer.zoom(0.8)
+
+        async def _fit(_e: ft.ControlEvent) -> None:
+            await self.fit_to_screen()
+
+        return ft.Container(
+            ft.Row(
+                [
+                    _button(ft.Icons.REMOVE, "Dézoomer", _zoom_out),
+                    _button(ft.Icons.ADD, "Zoomer", _zoom_in),
+                    _button(ft.Icons.FIT_SCREEN, "Voir tout le graphe", _fit),
+                ],
+                spacing=0,
+                tight=True,
+            ),
+            bgcolor=ft.Colors.SURFACE_CONTAINER_LOWEST,
+            border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+            border_radius=10,
+        )
+
+    def fit_scale(self) -> float:
+        """Return the zoom that shows the whole graph, without enlarging it."""
+        width = (self.page.width or 1000) - self.side_panel_width
+        height = (self.page.height or 800) - TOP_BAR_HEIGHT
+        scale = min(width / self.max_reach_x, height / self.max_reach_y, 1)
+        return max(scale, MIN_ZOOM)
+
+    async def fit_to_screen(self) -> None:
+        """Go back to the start of the graph and show as much of it as possible."""
+        await self.viewer.reset()
+        scale = self.fit_scale()
+        if scale < 1:
+            await self.viewer.zoom(scale)
+
     def _build_canvas_from_goal_tree(
         self, goal: Goal, x: int, y: int, parent_color: str | None = None
     ) -> None:
@@ -120,22 +175,22 @@ class ProjectView:
             return
 
         node_color = (
-            ft.Colors.AMBER
+            ft.Colors.PRIMARY
             if goal is self.project.main_goal
-            else (parent_color or ft.Colors.AMBER)
+            else (parent_color or ft.Colors.PRIMARY)
         )
         self.add_goal(goal, x, y, color=node_color)
 
         for i, child in enumerate(goal.child_goals):
             child_color = (
-                self.BRANCH_COLORS[i % len(self.BRANCH_COLORS)]
+                BRANCH_COLORS[i % len(BRANCH_COLORS)]
                 if goal is self.project.main_goal
                 else node_color
             )
             self._build_canvas_from_goal_tree(child, 0, 0, parent_color=child_color)
 
     def add_goal(
-        self, goal: Goal, x: int, y: int, color: str = ft.Colors.AMBER
+        self, goal: Goal, x: int, y: int, color: str = ft.Colors.PRIMARY
     ) -> None:
         _view = GoalView(
             goal=goal,
@@ -172,8 +227,13 @@ class ProjectView:
             goal.view.top = start_y
 
             # Track furthest points (X is now depth, Y is now width)
-            self.max_reach_x = max(self.max_reach_x, start_x + (LAYOUT_STEP_X * 2))
-            self.max_reach_y = max(self.max_reach_y, start_y + (LAYOUT_STEP_Y * 2))
+            self.max_reach_x = max(
+                self.max_reach_x,
+                start_x + GOAL_NODE_WIDTH + ADD_BUTTON_SIZE + LAYOUT_X_0,
+            )
+            self.max_reach_y = max(
+                self.max_reach_y, start_y + GOAL_NODE_HEIGHT + LAYOUT_Y_0
+            )
 
         if not goal.child_goals:
             return LAYOUT_STEP_Y  # Return height occupied
@@ -199,14 +259,17 @@ class ProjectView:
         goal.child_goals.append(_goal)
 
         branch_color = (
-            self.BRANCH_COLORS[n_child_goals % len(self.BRANCH_COLORS)]
+            BRANCH_COLORS[n_child_goals % len(BRANCH_COLORS)]
             if goal is self.project.main_goal
-            else goal.view.main_container.bgcolor
+            else goal.view.color
         )
 
         self.add_goal(_goal, 0, 0, color=branch_color)
         self.relayout()
         self._handle_change()
+        # Name it right away
+        if _goal.view:
+            self.page.run_task(_goal.view.inline_label.start_edit)
 
     def set_goal_done(self, goal: Goal, is_done: bool) -> None:
         """Mark a goal as done or not, and show what it unblocks."""

@@ -100,6 +100,24 @@ def get_storage_path() -> Path:
     return base / "projects.json"
 
 
+def _settings_path() -> Path:
+    return get_storage_path().with_name("settings.json")
+
+
+def load_dark_mode() -> bool | None:
+    """Return the theme chosen by the user. None: follow the system."""
+    try:
+        value = json.loads(_settings_path().read_text(encoding="utf-8"))["dark_mode"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return value if isinstance(value, bool) else None
+
+
+def save_dark_mode(dark_mode: bool) -> None:
+    """Remember the theme chosen by the user."""
+    _settings_path().write_text(json.dumps({"dark_mode": dark_mode}), encoding="utf-8")
+
+
 def load_projects() -> list[Project]:
     """Load all projects from disk. Returns an empty list if there is no file.
 

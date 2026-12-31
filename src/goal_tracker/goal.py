@@ -10,7 +10,8 @@ import flet as ft
 import flet.canvas as cv
 
 from .components import InlineEditText
-from .constants import GOAL_NODE_HEIGHT, GOAL_NODE_WIDTH
+from .constants import ADD_BUTTON_SIZE, GOAL_NODE_HEIGHT, GOAL_NODE_WIDTH
+from .theme import CARD_RADIUS, DEPENDENCY_COLOR
 
 
 @dataclass(eq=False)
@@ -39,10 +40,11 @@ class Goal:
     def next_child_name(self) -> str:
         """Return a default name that no direct subgoal uses yet."""
         used = {child.name for child in self.child_goals}
-        n = len(self.child_goals)
-        while f"{self.name}.{n}" in used:
+        name, n = "Nouvel objectif", 2
+        while name in used:
+            name = f"Nouvel objectif {n}"
             n += 1
-        return f"{self.name}.{n}"
+        return name
 
     def update_priority(self, new_priority: float) -> None:
         """Update the priority of the goal."""
@@ -58,7 +60,7 @@ class Goal:
 
 
 class GoalView(ft.GestureDetector):
-    """GoalView is the view for the goal."""
+    """Card of a goal: its state, its name, its progress and its actions."""
 
     def __init__(
         self,
@@ -70,10 +72,11 @@ class GoalView(ft.GestureDetector):
         on_edit: Callable[[Goal], None],
         on_done_changed: Callable[[Goal, bool], None],
         on_goal_changed: Callable[[], None],
-        color: str = ft.Colors.AMBER,
+        color: str = ft.Colors.PRIMARY,
     ):
         super().__init__()
         self.goal = goal
+        self.color = color
         self.on_delete = on_delete
         self.on_add_subgoal = on_add_subgoal
         self.on_done_changed = on_done_changed
@@ -83,9 +86,19 @@ class GoalView(ft.GestureDetector):
         self.top = y
         self.on_tap = lambda _: None
 
+        # The main goal is the root of the graph: it stands out, cannot be
+        # deleted, and cannot be blocked since it already waits for all the others
+        self.is_root = goal.parent_goals is None
+        self.text_color = ft.Colors.ON_PRIMARY if self.is_root else ft.Colors.ON_SURFACE
+        muted_color = (
+            ft.Colors.ON_PRIMARY if self.is_root else ft.Colors.ON_SURFACE_VARIANT
+        )
+
         self.checkbox = ft.Checkbox(
-            fill_color=color,
             shape=ft.CircleBorder(),
+            active_color=ft.Colors.ON_PRIMARY if self.is_root else color,
+            check_color=ft.Colors.PRIMARY if self.is_root else "#FFFFFF",
+            border_side=ft.BorderSide(2, muted_color if self.is_root else color),
             on_change=self.handle_check,
         )
 
@@ -94,69 +107,125 @@ class GoalView(ft.GestureDetector):
             self.on_goal_changed()
 
         self.inline_label = InlineEditText(
-            value=goal.name,
-            on_save=_on_name_save,
-            text_size=14,
-            weight="bold",
-            text_align=ft.TextAlign.CENTER,
+            value=goal.name, on_save=_on_name_save, color=self.text_color
         )
-
-        self.text_container = ft.Container(
-            content=self.inline_label,
-            alignment=ft.Alignment.CENTER,
-            expand=True,
+        self.blocked_text = ft.Text(
+            size=12,
+            color=DEPENDENCY_COLOR,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
         )
-
-        self.progress_text = ft.Text(size=12, weight=ft.FontWeight.BOLD)
-        # The main goal cannot be blocked: it already waits for all the others
-        is_root = goal.parent_goals is None
-        self.edit_button = ft.IconButton(
-            icon_size=18,
-            width=32,
-            height=32,
-            padding=0,
-            visible=not is_root,
-            on_click=lambda _: on_edit(self.goal),
+        self.priority_icon = ft.Icon(ft.Icons.FLAG, size=16)
+        self.progress_text = ft.Text(
+            size=12, weight=ft.FontWeight.W_600, color=muted_color
+        )
+        self.progress_bar = ft.ProgressBar(
+            bar_height=4,
+            color=ft.Colors.ON_PRIMARY if self.is_root else color,
+            bgcolor=ft.Colors.with_opacity(0.25, muted_color),
         )
 
         self.main_container = ft.Container(
-            content=ft.Row(
-                controls=[
-                    self.checkbox,
-                    self.text_container,
-                    self.progress_text,
-                    self.edit_button,
-                    ft.IconButton(
-                        icon=ft.Icons.DELETE_OUTLINE,
-                        icon_size=18,
-                        width=32,
-                        height=32,
-                        padding=0,
-                        # The main goal is the root of the graph: it always stays
-                        visible=not is_root,
-                        on_click=lambda _: self.on_delete(self),
+            content=ft.Column(
+                [
+                    ft.Row(
+                        [
+                            ft.Container(
+                                width=4,
+                                height=GOAL_NODE_HEIGHT,
+                                bgcolor=color,
+                            ),
+                            self.checkbox,
+                            ft.Column(
+                                [self.inline_label, self.blocked_text],
+                                spacing=0,
+                                alignment=ft.MainAxisAlignment.CENTER,
+                                expand=True,
+                            ),
+                            self.priority_icon,
+                            self.progress_text,
+                            self._build_menu(on_edit, muted_color),
+                        ],
+                        spacing=2,
+                        expand=True,
                     ),
+                    self.progress_bar,
                 ],
-                spacing=2,
+                spacing=0,
             ),
             width=GOAL_NODE_WIDTH,
             height=GOAL_NODE_HEIGHT,
-            bgcolor=color,
-            padding=ft.Padding.only(left=5, right=10),
-            border=ft.Border.all(2, ft.Colors.BLACK_38),
-            border_radius=30,
-            expand=True,
+            bgcolor=(
+                ft.Colors.PRIMARY
+                if self.is_root
+                else ft.Colors.SURFACE_CONTAINER_LOWEST
+            ),
+            border=ft.Border.all(
+                1, ft.Colors.PRIMARY if self.is_root else ft.Colors.OUTLINE_VARIANT
+            ),
+            border_radius=CARD_RADIUS,
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+            shadow=ft.BoxShadow(
+                blur_radius=10,
+                offset=ft.Offset(0, 2),
+                color=ft.Colors.with_opacity(0.08, "#000000"),
+            ),
         )
 
         self.content = ft.Row(
             controls=[
                 self.main_container,
                 ft.IconButton(
-                    icon=ft.Icons.ADD_CIRCLE_OUTLINE,
+                    icon=ft.Icons.ADD,
+                    icon_size=16,
+                    icon_color=color,
+                    bgcolor=ft.Colors.SURFACE_CONTAINER_LOWEST,
+                    width=ADD_BUTTON_SIZE,
+                    height=ADD_BUTTON_SIZE,
+                    padding=0,
+                    style=ft.ButtonStyle(
+                        shape=ft.CircleBorder(), side=ft.BorderSide(1.5, color)
+                    ),
+                    tooltip="Ajouter un sous-objectif",
                     on_click=lambda _: self.on_add_subgoal(self.goal),
                 ),
             ],
+            spacing=8,
             tight=True,
+        )
+
+    def _build_menu(
+        self, on_edit: Callable[[Goal], None], icon_color: str
+    ) -> ft.PopupMenuButton:
+        items = [
+            ft.PopupMenuItem(
+                content="Renommer",
+                icon=ft.Icons.EDIT_OUTLINED,
+                on_click=self.inline_label.start_edit,
+            )
+        ]
+        if not self.is_root:
+            items += [
+                ft.PopupMenuItem(
+                    content="Priorité et dépendances",
+                    icon=ft.Icons.TUNE,
+                    on_click=lambda _: on_edit(self.goal),
+                ),
+                ft.PopupMenuItem(
+                    content="Supprimer",
+                    icon=ft.Icons.DELETE_OUTLINE,
+                    on_click=lambda _: self.on_delete(self),
+                ),
+            ]
+        return ft.PopupMenuButton(
+            items=items,
+            icon=ft.Icons.MORE_VERT,
+            icon_color=icon_color,
+            icon_size=18,
+            padding=4,
+            bgcolor=ft.Colors.SURFACE_CONTAINER_LOWEST,
+            shape=ft.RoundedRectangleBorder(radius=10),
+            tooltip="Actions",
         )
 
     def handle_check(self, e: ft.ControlEvent) -> None:
@@ -166,23 +235,44 @@ class GoalView(ft.GestureDetector):
     def show_state(self, progress: float, blockers: list[Goal]) -> None:
         """Display the state of the goal. The caller updates the page."""
         is_done = self.goal.is_done
-        self.checkbox.value = is_done
-        self.checkbox.disabled = bool(blockers) and not is_done
-        self.main_container.opacity = 0.5 if is_done else 1.0
-        self.inline_label.set_strikethrough(is_done)
+        is_blocked = bool(blockers) and not is_done
+        is_muted = (is_done or is_blocked) and not self.is_root
 
-        self.progress_text.visible = bool(self.goal.child_goals)
+        self.checkbox.value = is_done
+        self.checkbox.disabled = is_blocked
+        self.inline_label.show_done(
+            is_done, ft.Colors.ON_SURFACE_VARIANT if is_muted else self.text_color
+        )
+        if not self.is_root:
+            self.main_container.bgcolor = (
+                ft.Colors.SURFACE_CONTAINER
+                if is_muted
+                else ft.Colors.SURFACE_CONTAINER_LOWEST
+            )
+
+        names = ", ".join(b.name for b in blockers)
+        self.blocked_text.visible = is_blocked
+        self.blocked_text.value = f"Bloqué par {names}"
+        self.blocked_text.tooltip = self.blocked_text.value
+        # Leave room for the line below the name
+        self.inline_label.text_control.max_lines = 1 if is_blocked else 2
+
+        priority = self.goal.priority
+        self.priority_icon.visible = priority != 0 and not is_done
+        self.priority_icon.icon = ft.Icons.FLAG if priority > 0 else ft.Icons.SOUTH
+        self.priority_icon.color = (
+            DEPENDENCY_COLOR if priority > 0 else ft.Colors.ON_SURFACE_VARIANT
+        )
+        self.priority_icon.tooltip = (
+            "Priorité haute" if priority > 0 else "Priorité basse"
+        )
+
+        has_children = bool(self.goal.child_goals)
+        self.progress_text.visible = has_children
+        self.progress_bar.visible = has_children
         # Rounded down: 100 % only when everything is achieved
         self.progress_text.value = f"{int(progress * 100)} %"
-
-        if blockers and not is_done:
-            self.edit_button.icon = ft.Icons.LOCK
-            self.edit_button.tooltip = "Bloqué par : " + ", ".join(
-                b.name for b in blockers
-            )
-        else:
-            self.edit_button.icon = ft.Icons.TUNE
-            self.edit_button.tooltip = "Priorité et dépendances"
+        self.progress_bar.value = progress
 
 
 class Connection(cv.Canvas):
@@ -199,22 +289,17 @@ class Connection(cv.Canvas):
         self.end_view = end_view
         self.path = cv.Path(
             [cv.Path.MoveTo(0, 0)],
-            paint=ft.Paint(stroke_width=4, color=color, style=ft.PaintingStyle.STROKE),
+            paint=ft.Paint(stroke_width=2, color=color, style=ft.PaintingStyle.STROKE),
         )
         self.shapes = [self.path]
 
     def update_path(self) -> None:
         """Update the path for a horizontal (Left-to-Right) connection."""
-        # Start point: Middle-Right of the parent node
-        # Note: adding an offset for the 'Add' button if necessary
-        x1 = (
-            self.start_view.left + GOAL_NODE_WIDTH + 40
-        )  # +40 to account for the Add button
-        y1 = self.start_view.top + (GOAL_NODE_HEIGHT / 2)
-
-        # End point: Middle-Left of the child node
-        x2 = self.end_view.left
-        y2 = self.end_view.top + (GOAL_NODE_HEIGHT / 2)
+        # From the add button of the parent to the left edge of the child
+        x1 = (self.start_view.left or 0) + GOAL_NODE_WIDTH + 8 + ADD_BUTTON_SIZE
+        y1 = (self.start_view.top or 0) + GOAL_NODE_HEIGHT / 2
+        x2 = self.end_view.left or 0
+        y2 = (self.end_view.top or 0) + GOAL_NODE_HEIGHT / 2
 
         # Horizontal offset for the Bezier curve
         h_offset = abs(x2 - x1) / 2
@@ -250,12 +335,12 @@ class DependencyLink(Connection):
         super().__init__(start_view, end_view)
         self.path.paint = ft.Paint(
             stroke_width=2,
-            color=ft.Colors.RED_400,
+            color=DEPENDENCY_COLOR,
             style=ft.PaintingStyle.STROKE,
             stroke_dash_pattern=[6, 5],
         )
         self.arrow = cv.Path(
-            [cv.Path.MoveTo(0, 0)], paint=ft.Paint(color=ft.Colors.RED_400)
+            [cv.Path.MoveTo(0, 0)], paint=ft.Paint(color=DEPENDENCY_COLOR)
         )
         self.shapes = [self.path, self.arrow]
 

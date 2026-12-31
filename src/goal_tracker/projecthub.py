@@ -8,10 +8,22 @@ from dataclasses import dataclass
 import flet as ft
 
 from .components import InlineEditText, confirm_deletion
-from .constants import NEXT_ACTIONS_WIDTH, PROJECT_NAME_MAX_LENGTH
+from .constants import (
+    NARROW_WIDTH,
+    NEXT_ACTIONS_WIDTH,
+    PROJECT_NAME_MAX_LENGTH,
+    TOP_BAR_HEIGHT,
+)
 from .next_actions import NextActionsPanel
 from .project import Project, ProjectView
-from .storage import CorruptStorageError, load_projects, save_projects
+from .storage import (
+    CorruptStorageError,
+    load_dark_mode,
+    load_projects,
+    save_dark_mode,
+    save_projects,
+)
+from .theme import DARK_THEME, LIGHT_THEME
 
 
 def _validate_project_name(name: str) -> str:
@@ -40,46 +52,91 @@ class ProjectHub:
         self.tab_row = ft.Row(
             scroll=ft.ScrollMode.AUTO,
             spacing=4,
+            expand=True,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
         self.content_container = ft.Container(expand=True)
         self.next_actions = NextActionsPanel()
+        self.next_actions_label = ft.Text("À faire")
+        self.next_actions_button = ft.TextButton(
+            content=ft.Row(
+                [ft.Icon(ft.Icons.CHECKLIST, size=20), self.next_actions_label],
+                tight=True,
+            ),
+            tooltip="Que faire maintenant ?",
+            on_click=lambda _: self.toggle_next_actions(),
+        )
+        self.theme_button = ft.IconButton(
+            icon_size=20,
+            icon_color=ft.Colors.ON_SURFACE_VARIANT,
+            on_click=lambda _: self.toggle_dark_mode(),
+        )
 
         self._setup_page()
         self._load_or_create_default()
 
     def _setup_page(self) -> None:
         """Configure l'apparence initiale de la page."""
-        self.page.title = "Project Hub - Goal Dashboard"
-        self.page.theme_mode = ft.ThemeMode.LIGHT
+        self.page.title = "Goal Tracker"
+        self.page.theme = LIGHT_THEME
+        self.page.dark_theme = DARK_THEME
+        dark_mode = load_dark_mode()
+        if dark_mode is None:
+            self.page.theme_mode = ft.ThemeMode.SYSTEM
+        else:
+            self._set_dark_mode(dark_mode)
+        self.page.padding = 0
+        self.page.spacing = 0
         self.page.on_resize = self._handle_resize
 
-        self.page.appbar = ft.AppBar(
-            title=ft.Text("Project Hub", size=20, weight="bold"),
-            bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
-            actions=[
-                ft.IconButton(
-                    icon=ft.Icons.CHECKLIST,
-                    tooltip="Que faire maintenant ?",
-                    on_click=lambda _: self.toggle_next_actions(),
-                )
-            ],
+        top_bar = ft.Container(
+            ft.Row(
+                [
+                    ft.Icon(ft.Icons.ACCOUNT_TREE, color=ft.Colors.PRIMARY, size=22),
+                    self.tab_row,
+                    self.next_actions_button,
+                    self.theme_button,
+                ],
+                spacing=12,
+            ),
+            height=TOP_BAR_HEIGHT,
+            padding=ft.Padding.symmetric(horizontal=16),
+            bgcolor=ft.Colors.SURFACE_CONTAINER_LOWEST,
+            border=ft.Border.only(bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT)),
         )
-
         self.page.add(
             ft.Column(
                 [
-                    self.tab_row,
-                    ft.Divider(height=1, thickness=1),
+                    top_bar,
                     ft.Row(
                         [self.content_container, self.next_actions],
                         expand=True,
+                        spacing=0,
                         vertical_alignment=ft.CrossAxisAlignment.STRETCH,
                     ),
                 ],
                 expand=True,
+                spacing=0,
             )
         )
+
+    def _is_dark(self) -> bool:
+        if self.page.theme_mode == ft.ThemeMode.SYSTEM:
+            return self.page.platform_brightness == ft.Brightness.DARK
+        return self.page.theme_mode == ft.ThemeMode.DARK
+
+    def _set_dark_mode(self, dark_mode: bool) -> None:
+        self.page.theme_mode = ft.ThemeMode.DARK if dark_mode else ft.ThemeMode.LIGHT
+
+    def toggle_dark_mode(self) -> None:
+        """Passe du thème clair au thème sombre, et inversement."""
+        dark_mode = not self._is_dark()
+        self._set_dark_mode(dark_mode)
+        try:
+            save_dark_mode(dark_mode)
+        except OSError as e:
+            self._show_message(f"Le thème n'a pas pu être enregistré : {e}")
+        self.refresh_ui()
 
     def _load_or_create_default(self) -> None:
         """Load projects from storage or create one default project."""
@@ -117,7 +174,8 @@ class ProjectHub:
                     value=project.name,
                     on_save=self._on_tab_name_save(project),
                     text_size=13,
-                    text_align=ft.TextAlign.LEFT,
+                    max_lines=1,
+                    edit_width=160,
                     max_length=PROJECT_NAME_MAX_LENGTH,
                 ),
             )
@@ -146,46 +204,57 @@ class ProjectHub:
         self.page.show_dialog(ft.SnackBar(content=ft.Text(text)))
 
     def _handle_resize(self, _e: ft.PageResizeEvent) -> None:
-        """Only the visible project follows the window; others do when opened."""
-        self._items[self.active_index].view.update_canvas_size()
+        self._fit_window()
+        self.page.update()
+
+    def _fit_window(self) -> None:
+        """Adapt the layout to the window. On a phone, one area shows at a time."""
+        is_narrow = (self.page.width or 1000) < NARROW_WIDTH
+        is_open = self.next_actions.visible
+        self.content_container.visible = not (is_open and is_narrow)
+        self.next_actions.expand = is_narrow
+        self.next_actions_label.visible = not is_narrow
+        self.next_actions_button.style = ft.ButtonStyle(
+            bgcolor=ft.Colors.SECONDARY_CONTAINER if is_open else None
+        )
+        self._items[self.active_index].view.side_panel_width = (
+            NEXT_ACTIONS_WIDTH if is_open and not is_narrow else 0
+        )
 
     def build_tab_ui(self, index: int, is_selected: bool) -> ft.Control:
         """Construit l'interface d'un onglet avec InlineEditText (édition au double-clic)."""
         item = self._items[index]
-        item.label.text_control.weight = "bold" if is_selected else "normal"
-
-        tab_content = ft.Container(
-            content=item.label,
-            padding=ft.Padding.all(5),
-            on_click=lambda _: self.set_active(index),
-        )
-
-        bg_color = (
-            ft.Colors.SURFACE_CONTAINER_HIGHEST
+        item.label.text_control.color = (
+            ft.Colors.ON_SECONDARY_CONTAINER
             if is_selected
-            else ft.Colors.SURFACE_CONTAINER
+            else ft.Colors.ON_SURFACE_VARIANT
         )
 
         return ft.Container(
             content=ft.Row(
                 [
-                    tab_content,
+                    item.label,
                     ft.IconButton(
                         icon=ft.Icons.CLOSE,
                         icon_size=14,
-                        width=28,
-                        height=28,
-                        visible=len(self._items) > 1,
+                        icon_color=ft.Colors.ON_SECONDARY_CONTAINER,
+                        width=24,
+                        height=24,
+                        padding=0,
+                        tooltip="Supprimer le projet",
+                        visible=is_selected and len(self._items) > 1,
                         on_click=lambda _: self.request_close_project(index),
                     ),
                 ],
                 tight=True,
-                spacing=0,
+                spacing=6,
             ),
-            border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
-            border_radius=ft.BorderRadius.only(top_left=6, top_right=6),
-            padding=ft.Padding.symmetric(horizontal=5, vertical=2),
-            bgcolor=bg_color,
+            height=36,
+            padding=ft.Padding.symmetric(horizontal=12),
+            border_radius=8,
+            bgcolor=ft.Colors.SECONDARY_CONTAINER if is_selected else None,
+            ink=not is_selected,
+            on_click=lambda _: self.set_active(index),
         )
 
     def _on_tab_name_save(self, project: Project) -> Callable[[str], None]:
@@ -205,14 +274,20 @@ class ProjectHub:
             for i in range(len(self._items))
         ]
         self.tab_row.controls.append(
-            ft.IconButton(ft.Icons.ADD, on_click=lambda _: self.add_project())
+            ft.IconButton(
+                ft.Icons.ADD,
+                icon_size=20,
+                icon_color=ft.Colors.ON_SURFACE_VARIANT,
+                tooltip="Nouveau projet",
+                on_click=lambda _: self.add_project(),
+            )
         )
+        is_dark = self._is_dark()
+        self.theme_button.icon = ft.Icons.LIGHT_MODE if is_dark else ft.Icons.DARK_MODE
+        self.theme_button.tooltip = "Thème clair" if is_dark else "Thème sombre"
         if self._items:
             view = self._items[self.active_index].view
-            view.side_panel_width = (
-                NEXT_ACTIONS_WIDTH if self.next_actions.visible else 0
-            )
-            view.update_canvas_size()
+            self._fit_window()
             self.content_container.content = view.content
             if self.next_actions.visible:
                 self.next_actions.show_project(view)
